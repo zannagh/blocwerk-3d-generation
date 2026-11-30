@@ -16,7 +16,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from ..geometry import FLIP, robust_similarity
+from ..geometry import FLIP, robust_similarity, similarity_matrix
 
 
 def load_marker_corners(model_json: Path) -> dict[int, np.ndarray]:
@@ -82,6 +82,8 @@ def corner_tracks(dets, markers, frames, Ks, poses):
 def evaluate(dets, markers, frames, Ks, poses, similarity: bool) -> dict:
     tracks = corner_tracks(dets, markers, frames, Ks, poses)
     keys = [k for k, obs in tracks.items() if len(obs) >= 3]
+    if len(keys) < 4:
+        return {"frames_with_markers": 0, "note": "too few markers seen to evaluate"}
     tri = np.array([triangulate(tracks[k]) for k in keys])
     model = np.array([markers[m][c] for m, c in keys])
     s, R, t, res = robust_similarity(model, tri, scale=similarity)
@@ -95,7 +97,7 @@ def evaluate(dets, markers, frames, Ks, poses, similarity: bool) -> dict:
             "frame_median_px_p50_p90": np.percentile(per_frame, [50, 90]).round(1).tolist(),
             "corner_px_p50_p90": np.percentile(err[ok], [50, 90]).round(1).tolist(),
             "triangulated_corner_mm_p50_p90": (np.percentile(tri_res, [50, 90]) * 1000).round(1).tolist(),
-            "model_scale": round(float(s), 4), "model_to_world": _matrix(s, R, t).tolist()}
+            "model_scale": round(float(s), 4), "model_to_world": similarity_matrix(s, R, t).tolist()}
 
 
 def observations(dets, markers, frames, Ks, poses) -> dict:
@@ -140,20 +142,13 @@ def refine_placement(obs, s, R, t, similarity):
     return unpack(p)
 
 
-def _matrix(s, R, t):
-    M = np.eye(4)
-    M[:3, :3] = s * R
-    M[:3, 3] = t
-    return M
-
-
-def undistort_detections(dets, K, k1, k2):
-    """Detected corners moved to the pinhole image (same lens for every pose set)."""
+def undistort_detections(dets, Ks, k1, k2):
+    """Detected corners moved to the pinhole image with each frame's K (same lens for every pose set)."""
     if k1 == 0 and k2 == 0:
         return dets
-    f, cx, cy = K[0, 0], K[0, 2], K[1, 2]
     out = {}
     for frame, (ids, corners) in dets.items():
+        f, cx, cy = Ks[frame][0, 0], Ks[frame][0, 2], Ks[frame][1, 2]
         fixed = []
         for quad in corners:
             xd = (quad - [cx, cy]) / f
@@ -186,7 +181,7 @@ def run(package, images_dir: Path, poses_path: Path, model_json: Path, out: Path
     c2w, K = load_pose_set(poses_path)
     with open(poses_path) as handle:
         dist = json.load(handle).get("distortion", {})
-    dets = undistort_detections(dets, np.median(K[frames], axis=0), dist.get("k1", 0.0), dist.get("k2", 0.0))
+    dets = undistort_detections(dets, K, dist.get("k1", 0.0), dist.get("k2", 0.0))
     result = {
         "pipeline_rigid": evaluate(dets, markers, frames, K, c2w, similarity=False),
         "pipeline_similarity": evaluate(dets, markers, frames, K, c2w, similarity=True),

@@ -1,7 +1,7 @@
 """Small rigid-geometry helpers shared by the stages."""
 
 import numpy as np
-from scipy.spatial.transform import Rotation, Slerp
+from scipy.spatial.transform import Rotation
 
 # ARKit camera (x right, y up, looks along -z) <-> OpenCV camera (x right, y down, looks along +z)
 FLIP = np.diag([1.0, -1.0, -1.0, 1.0])
@@ -64,6 +64,3 @@ def blend_poses(pa: np.ndarray, pb: np.ndarray, w: np.ndarray) -> np.ndarray:
     out[:, :3, :3] = (ra * Rotation.from_rotvec(delta * w[:, None])).as_matrix()
     return out
 
-
-__all__ = ["FLIP", "umeyama", "robust_similarity", "similarity_matrix", "apply_similarity_to_pose",
-           "rotation_angle_deg", "blend_poses", "Slerp"]

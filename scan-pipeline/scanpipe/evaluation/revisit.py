@@ -78,6 +78,8 @@ def run(facet: Facet, images_dir: Path, frames, t, K, c2w, out_json: Path, pairs
         if resp > 0.08:
             angle = np.degrees(np.arccos(np.clip(c2w[a][:3, 2] @ c2w[b][:3, 2], -1, 1)))
             rows.append((a, b, np.hypot(dx, dy) * G * 1000, resp, angle))
+    if not rows:
+        return {"pairs": 0, "note": "no revisits of the main facet found"}
     r = np.array(rows)
     s, ang = r[:, 2], r[:, 4]
     result = {"pairs": int(len(r)), "shift_mm_p50_p90": np.percentile(s, [50, 90]).round(1).tolist(),

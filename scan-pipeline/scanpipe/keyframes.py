@@ -48,8 +48,9 @@ def sharpness(package: ScanPackage, workers: int = 4) -> np.ndarray:
     with ProcessPoolExecutor(workers) as ex:
         for k, r in enumerate(ex.map(_score_file, [str(f) for f in files])):
             idx = np.nonzero(vid == k)[0]
-            n = min(len(idx), len(r))
-            ratio[idx[:n]] = r[local[idx[:n]]]
+            if len(r) != len(idx):
+                raise ValueError(f"{files[k].name}: {len(r)} decoded frames, manifest has {len(idx)}")
+            ratio[idx] = r[local[idx]]
     return ratio
 
 
@@ -110,17 +111,21 @@ def run(package: ScanPackage, out: Path, settings: KeyframeSettings | None = Non
     s = settings or KeyframeSettings()
     images = out / "images"
     images.mkdir(parents=True, exist_ok=True)
-    if (out / "scores.npz").exists():
-        cached = np.load(out / "scores.npz")
+    cached = np.load(out / "scores.npz") if (out / "scores.npz").exists() else None
+    if cached is not None and float(cached.get("wall_distance", -1)) == s.wall_distance:
         ratio, blur, omega = cached["ratio"], cached["blur"], cached["omega"]
     else:
         ratio = sharpness(package)
         gblur, omega = gyro_blur(package)
         blur = np.maximum(gblur, pose_blur(package, s.wall_distance))
-        np.savez(out / "scores.npz", t=package.t, ratio=ratio, blur=blur, omega=omega)
+        np.savez(out / "scores.npz", t=package.t, ratio=ratio, blur=blur, omega=omega, wall_distance=s.wall_distance)
     chosen = select(package.t, package.c2w, ratio, blur, s)
     vid, local = package.video_of_frames()
     files = package.video_files()
+    wanted = {f"f{i:06d}.jpg" for i in chosen}
+    for stale in images.glob("f*.jpg"):  # a rerun with other settings must not leave old frames
+        if stale.name not in wanted:
+            stale.unlink()
     for k, path in enumerate(files):
         sel = chosen[vid[chosen] == k]
         extract_frames(path, [int(local[i]) for i in sel], [f"f{i:06d}.jpg" for i in sel], images)

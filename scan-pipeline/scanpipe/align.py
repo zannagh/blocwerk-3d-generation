@@ -53,11 +53,12 @@ def lidar_scale(package: ScanPackage, rec, frames, ids) -> tuple[float, int]:
         cw = img.cam_from_world()
         R, t = cw.rotation.matrix(), cw.translation
         sc = depth.shape[1] / package.size[0]
+        band = (depth.shape[0] - package.size[1] * sc) / 2  # depth map: same field of view, centred
         for p in img.points2D:
             if not p.has_point3D():
                 continue
             z = (R @ rec.points3D[p.point3D_id].xyz + t)[2]
-            u, v = int(p.xy[0] * sc), int(p.xy[1] * sc)
+            u, v = int(p.xy[0] * sc), int(p.xy[1] * sc + band)
             if z <= 0 or not (1 <= u < depth.shape[1] - 1 and 1 <= v < depth.shape[0] - 1) or conf[v, u] < 2:
                 continue
             patch = depth[v - 1:v + 2, u - 1:u + 2]
@@ -86,8 +87,10 @@ def _predict(new_a, ark_a, ark_i, k_scale):
     return new_a @ rel
 
 
-def interpolate(frames, poses, ark, k_scale) -> np.ndarray:
-    """Pose of every frame from the two neighbouring keyframes."""
+def interpolate(frames, poses, ark, k_scale, t) -> np.ndarray:
+    """Pose of every frame from the two neighbouring keyframes, blended by time."""
+    if len(frames) < 2:
+        raise ValueError(f"only {len(frames)} usable keyframes: SfM failed")
     n = len(ark)
     idx = np.arange(n)
     b = np.clip(np.searchsorted(frames, idx), 1, len(frames) - 1)
@@ -98,7 +101,7 @@ def interpolate(frames, poses, ark, k_scale) -> np.ndarray:
     rel_b[:, :3, 3] *= k_scale
     pa = np.einsum("nij,njk->nik", poses[a], rel_a)
     pb = np.einsum("nij,njk->nik", poses[b], rel_b)
-    w = np.clip((idx - frames[a]) / np.maximum(frames[b] - frames[a], 1), 0, 1)
+    w = np.clip((t - t[frames[a]]) / np.maximum(t[frames[b]] - t[frames[a]], 1e-6), 0, 1)
     return blend_poses(pa, pb, w)
 
 
@@ -116,11 +119,10 @@ def run(package: ScanPackage, sparse: Path, out: Path) -> dict:
     world = apply_similarity_to_pose(M, poses)
     k_scale = s_lidar / s_ark
     keep = drop_outliers(frames, world, ark, k_scale)
-    all_poses = interpolate(frames[keep], world[keep], ark, k_scale)
-    camera = next(iter(rec.cameras.values()))
-    focal = float(camera.params[0])
-    radial = [float(x) for x in camera.params[3:5]] if camera.model.name == "RADIAL" else [0.0, 0.0]
-    f_ark = float(np.median(package.K[frames, 0, 0]))
+    all_poses = interpolate(frames[keep], world[keep], ark, k_scale, package.t)
+    cams = camera_table(rec, package, ids)
+    main = max(cams, key=lambda c: c["images"])
+    focal, radial, f_ark = main["f"], main["k1_k2"], main["arkit_fx"]
     stats = {
         "registered_keyframes": int(len(frames)), "keyframes_used": int(keep.sum()),
         "points3D": int(rec.num_points3D()), "mean_reprojection_px": round(float(rec.compute_mean_reprojection_error()), 3),
@@ -130,18 +132,45 @@ def run(package: ScanPackage, sparse: Path, out: Path) -> dict:
         "focal_sfm_px": round(focal, 1), "focal_arkit_px": round(f_ark, 1),
         "focal_ratio_sfm_over_arkit": round(focal / f_ark, 4),
         "radial_k1_k2": [round(k, 5) for k in radial],
+        "cameras": cams,
     }
-    write_poses(package, all_poses, focal / f_ark, set(frames[keep].tolist()), out / "poses.json", stats)
+    write_poses(package, all_poses, frame_focal_ratio(package, cams), set(frames[keep].tolist()), out / "poses.json", stats)
     np.savez(out / "keyframe-poses.npz", frames=frames[keep], c2w=world[keep], M=M)
     return stats
 
 
-def write_poses(package, poses, focal_ratio, key_set, path: Path, stats: dict):
+def camera_table(rec, package: ScanPackage, ids: dict) -> list[dict]:
+    """Per COLMAP camera (one per focal-length bin): refined focal, k1/k2, and ARKit's median focal
+    over its registered images."""
+    frame_of = {img_id: f for f, img_id in ids.items()}
     rows = []
+    for cid, cam in rec.cameras.items():
+        frames = [frame_of[i.image_id] for i in rec.images.values() if i.camera_id == cid and i.image_id in frame_of]
+        if not frames:
+            continue
+        radial = [float(x) for x in cam.params[3:5]] if cam.model.name == "RADIAL" else [0.0, 0.0]
+        rows.append({"camera": int(cid), "images": len(frames), "f": round(float(cam.params[0]), 2),
+                     "k1_k2": [round(k, 5) for k in radial],
+                     "arkit_fx": round(float(np.median(package.K[frames, 0, 0])), 2)})
+    return rows
+
+
+def frame_focal_ratio(package: ScanPackage, cams: list[dict]) -> np.ndarray:
+    """Per frame: SfM / ARKit focal of the camera whose ARKit focal is nearest to the frame's."""
+    centres = np.array([c["arkit_fx"] for c in cams])
+    ratios = np.array([c["f"] / c["arkit_fx"] for c in cams])
+    nearest = np.argmin(np.abs(package.K[:, 0, 0][:, None] - centres[None]), axis=1)
+    return ratios[nearest]
+
+
+def write_poses(package, poses, focal_ratio, key_set, path: Path, stats: dict):
+    """`focal_ratio`: scalar or per frame, applied to ARKit's per-frame focal length."""
+    rows = []
+    ratio = np.broadcast_to(np.asarray(focal_ratio, float), (len(poses),))
     for i, p in enumerate(poses):
         K = package.K[i]
         rows.append({"frame": i, "t": float(package.t[i]), "pose": p.T.ravel().round(7).tolist(),
-                     "intrinsics": {"fx": round(K[0, 0] * focal_ratio, 3), "fy": round(K[1, 1] * focal_ratio, 3),
+                     "intrinsics": {"fx": round(K[0, 0] * ratio[i], 3), "fy": round(K[1, 1] * ratio[i], 3),
                                     "cx": round(K[0, 2], 3), "cy": round(K[1, 2], 3)},
                      "source": "sfm" if i in key_set else "interpolated"})
     doc = {"schema": "blocwerk-poses/1", "scanId": package.scan_id,

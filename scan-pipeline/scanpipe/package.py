@@ -55,13 +55,15 @@ class ScanPackage:
 
     def exposure(self) -> np.ndarray:
         """Exposure time per frame in seconds (per-frame camera state, else the locked value)."""
-        lock = self.manifest.get("exposureLock", {}).get("exposureDurationSeconds", 1 / 60)
-        return np.array([(f.get("camera") or {}).get("exposureDurationSeconds", lock)
-                         for f in self.manifest["frames"]])
+        lock = (self.manifest.get("exposureLock") or {}).get("exposureDurationSeconds")
+        values = [(f.get("camera") or {}).get("exposureDurationSeconds") or lock for f in self.manifest["frames"]]
+        if any(v is None for v in values):
+            raise ValueError("manifest has no exposure time (neither per frame nor exposureLock)")
+        return np.array(values, float)
 
     def lens_position(self) -> np.ndarray:
-        lock = self.manifest.get("exposureLock", {}).get("lensPosition", np.nan)
-        return np.array([(f.get("camera") or {}).get("lensPosition", lock) for f in self.manifest["frames"]])
+        lock = (self.manifest.get("exposureLock") or {}).get("lensPosition", np.nan)
+        return np.array([(f.get("camera") or {}).get("lensPosition") or lock for f in self.manifest["frames"]], float)
 
     def video_files(self) -> list[Path]:
         return [self.root / v["file"] for s in self.manifest["segments"] for v in s["videos"]]
@@ -71,6 +73,8 @@ class ScanPackage:
         videos = [v for s in self.manifest["segments"] for v in s["videos"]]
         starts = [v["startTime"] for v in videos]
         vid = np.array([bisect.bisect_right(starts, x + 1e-4) - 1 for x in self.t])
+        if (vid < 0).any():
+            raise ValueError(f"{int((vid < 0).sum())} frames are stamped before the first video starts")
         local = np.zeros(len(self.t), dtype=int)
         for k in np.unique(vid):
             idx = np.nonzero(vid == k)[0]
@@ -93,6 +97,8 @@ class ScanPackage:
         """Video intrinsics scaled to the depth map (same field of view, centred)."""
         h, w = depth_shape
         scale = w / self.size[0]
+        if h < self.size[1] * scale - 1:
+            raise ValueError(f"depth map {w}x{h} is wider than the video's aspect ratio")
         band = (h - self.size[1] * scale) / 2
         K = self.K[frame].copy()
         K[:2] *= scale

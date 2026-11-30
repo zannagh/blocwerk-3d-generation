@@ -37,12 +37,14 @@ def select_pairs(package: ScanPackage, frames: np.ndarray, radius: float = 0.9, 
     tree = cKDTree(look)
     cos_max = np.cos(np.radians(max_angle))
     pairs = set()
+    if len(frames) < 2:
+        return []
     for i in range(len(frames)):
         for j in range(i + 1, min(i + 1 + sequential, len(frames))):
             pairs.add((i, j))
         dist, idx = tree.query(look[i], k=min(4 * neighbours, len(frames)), distance_upper_bound=radius)
         cands = [j for d, j in zip(dist, idx) if np.isfinite(d) and j != i and fwd[i] @ fwd[j] > cos_max]
-        # prefer partners at a different time (loop closures) and similar distance to the wall
+        # nearest look-at points first, at a similar distance to the wall
         reach_i = np.linalg.norm(look[i] - centres[i])
         cands.sort(key=lambda j: np.linalg.norm(look[i] - look[j])
                    + 0.3 * abs(np.log(np.linalg.norm(look[j] - centres[j]) / reach_i)))

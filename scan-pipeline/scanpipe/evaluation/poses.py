@@ -23,11 +23,14 @@ def run(ctx) -> dict:
     rev = {}
     for name, poses, Ks, key in (("pipeline", c2w, K, "pipeline_rigid"),
                                  ("arkit", ctx.package.c2w, ctx.package.K, "arkit_similarity")):
+        if "model_to_world" not in result[key]:
+            rev[name] = {"pairs": 0, "note": "no marker placement"}
+            continue
         M = np.array(result[key]["model_to_world"])
         facet = facet_model.transform([main], M)[0]
         rev[name] = revisit.run(facet, images, frames, ctx.package.t, Ks, poses, out / f"revisit-{name}.json",
                                 k1=k1, k2=k2)
-    summary = {k: {kk: v[kk] for kk in ("frame_median_px_p50_p90", "corner_px_p50_p90",
+    summary = {k: {kk: v.get(kk) for kk in ("frame_median_px_p50_p90", "corner_px_p50_p90",
                                          "triangulated_corner_mm_p50_p90", "model_scale")}
                for k, v in result.items()}
     return {"markers": summary, "revisit": rev}
