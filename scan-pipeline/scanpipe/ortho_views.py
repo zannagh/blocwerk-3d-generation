@@ -114,7 +114,14 @@ class DepthRenders:
             return self.cache[j]
         K, c2w = self.views.K[j], self.views.c2w[j]
         uu, vv = self.pix
-        d = np.stack([(uu - K[0, 2]) / K[0, 0], -(vv - K[1, 2]) / K[1, 1], -np.ones_like(uu)], -1)
+        # the render's pixels are distorted image positions (like project()): undistort their rays
+        xd, yd = (uu - K[0, 2]) / K[0, 0], (vv - K[1, 2]) / K[1, 1]
+        x, y = xd.copy(), yd.copy()
+        for _ in range(8):
+            r2 = x * x + y * y
+            f = 1 + self.views.k1 * r2 + self.views.k2 * r2 * r2
+            x, y = xd / f, yd / f
+        d = np.stack([x, -y, -np.ones_like(uu)], -1)
         d /= np.linalg.norm(d, axis=-1, keepdims=True)
         dw = d @ c2w[:3, :3].T
         rays = np.concatenate([np.broadcast_to(c2w[:3, 3], dw.shape), dw], -1).astype(np.float32)

@@ -29,7 +29,7 @@ class FacetGrid:
     h: int
     scene: object
     flat: bool = False
-    h_max: float = 0.30
+    h_max: float = 0.40
 
     def plane(self, x, y):
         f = self.facet
@@ -57,7 +57,7 @@ class FacetGrid:
 
 
 def make_grid(facet, g, scene, flat=False) -> FacetGrid:
-    return FacetGrid(facet, g, int(np.ceil((facet.a1 - facet.a0) / g)), int(np.ceil((facet.b1 - facet.b0) / g)),
+    return FacetGrid(facet, g, int(np.ceil((facet.a1 - facet.a0) / g - 1e-6)), int(np.ceil((facet.b1 - facet.b0) / g - 1e-6)),
                      scene, flat)
 
 
@@ -141,11 +141,17 @@ def gains(views, depth, grid, topv, samples, images_small, reduce=8, top=3):
     lum = {}
     used = np.unique(topv[..., :top])
     for j in used[used >= 0]:
-        u, v, _, _ = views.project(j, X)
+        u, v, z, dist = views.project(j, X)
+        W, H = views.size
+        ok = (z > 0.15) & (u > 0) & (u < W - 1) & (v > 0) & (v < H - 1)
+        ok[ok] = depth.visible(j, u[ok], v[ok], dist[ok])
         img = cv2.cvtColor(images_small.get(j), cv2.COLOR_BGR2GRAY).astype(np.float32)
         m = cv2.remap(img, (u / reduce).astype(np.float32), (v / reduce).astype(np.float32), cv2.INTER_LINEAR,
                       borderValue=-1)
-        lum[j] = m.reshape(ch, 2, cw, 2).mean((1, 3))
+        m, ok = m.reshape(ch, 2, cw, 2), ok.reshape(ch, 2, cw, 2)
+        n = ok.sum((1, 3))
+        # only cells where all 4 samples are in frame and unoccluded count (else -1: skipped below)
+        lum[j] = np.where(n == 4, (m * ok).sum((1, 3)) / np.maximum(n, 1), -1.0)
     rows, cols, vals, rhs = [], [], [], []
     index = {j: i for i, j in enumerate(lum)}
     eq = 0

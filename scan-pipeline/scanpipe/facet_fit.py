@@ -4,7 +4,8 @@ the facet rectangles against the reconstructed surface.
 Initial rotation: model x (along the wall) -> `right`, model y (into the wall) -> -`level`, model
 z -> +y (gravity). `level` is the horizontal part of the capture's reference-plane normal
 (pointing out of the wall), or of the dominant camera viewing direction when the manifest has
-none. Both handednesses of `right` are tried; the model's lowest point sits on the floor.
+none. Both wall directions are tried (proper rotations only), the shift search is centred on the
+scan's centroid, and the model's lowest point sits on the floor. Low ICP fitness fails the stage.
 """
 
 import numpy as np
@@ -37,17 +38,21 @@ def level_direction(manifest: dict, c2w: np.ndarray) -> np.ndarray:
 
 
 def coarse(points: np.ndarray, target: np.ndarray, level: np.ndarray, floor_y: float):
+    """Best (R, t) over both wall directions (proper rotations only) and a 2D shift search around
+    the offset between the scan's and the model's centroids."""
     tree = cKDTree(target)
     best = (-1, None)
-    for sign in (1, -1):
-        right = sign * np.cross(UP, level)
-        R = np.stack([right, -level, UP], axis=1)
+    for lv in (level, -level):
+        right = np.cross(UP, lv)
+        R = np.stack([right, -lv, UP], axis=1)
+        assert np.linalg.det(R) > 0
         world = points @ R.T
         probe = world[::7]
+        centre = np.median(target, axis=0) - np.median(world, axis=0)
         lift = floor_y - world[:, 1].min()
-        for dx in np.arange(-5, 5, 0.08):
-            for dz in np.arange(-3, 3, 0.08):
-                t = right * dx - level * dz
+        for dx in np.arange(-2.5, 2.5, 0.08):
+            for dz in np.arange(-2.5, 2.5, 0.08):
+                t = centre + right * dx - lv * dz
                 t[1] = lift
                 score = int((tree.query(probe + t, distance_upper_bound=0.06)[0] < 0.06).sum())
                 if score > best[0]:
@@ -73,4 +78,6 @@ def fit(facets: list[Facet], mesh: o3d.geometry.TriangleMesh, manifest: dict, c2
         result = o3d.pipelines.registration.registration_icp(
             src, target, thr, M, o3d.pipelines.registration.TransformationEstimationPointToPlane())
         M = np.asarray(result.transformation)
+    if np.linalg.det(M[:3, :3]) <= 0 or result.fitness < 0.3:
+        raise RuntimeError(f"wall model placement failed (ICP fitness {result.fitness:.2f}); check the wall model")
     return M, {"icp_rmse_cm": round(result.inlier_rmse * 100, 2), "icp_fitness": round(result.fitness, 3)}

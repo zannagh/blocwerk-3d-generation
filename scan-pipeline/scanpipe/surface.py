@@ -64,6 +64,32 @@ def lidar_fill(lidar: o3d.geometry.TriangleMesh, mvs: o3d.geometry.PointCloud, f
     return fill
 
 
+def crop_to_mvs(mvs: o3d.geometry.PointCloud, fill: o3d.geometry.PointCloud, margin=0.3):
+    """LiDAR fill only inside the MVS region (the wall), so Poisson's box and cell size stay small."""
+    pts = np.asarray(mvs.points)
+    lo, hi = np.percentile(pts, 1, axis=0) - margin, np.percentile(pts, 99, axis=0) + margin
+    f = np.asarray(fill.points)
+    keep = np.nonzero(((f >= lo) & (f <= hi)).all(1))[0]
+    return fill.select_by_index(keep)
+
+
+def face_cameras(mesh: o3d.geometry.TriangleMesh, centres: np.ndarray) -> float:
+    """Makes triangle winding face the cameras (Poisson follows the input normals); returns the share
+    of sampled triangles facing their nearest camera after the check."""
+    from scipy.spatial import cKDTree
+    mesh.compute_triangle_normals()
+    tri = np.asarray(mesh.triangles)
+    pick = np.random.default_rng(0).choice(len(tri), min(len(tri), 50000), replace=False)
+    c = np.asarray(mesh.vertices)[tri[pick]].mean(1)
+    _, j = cKDTree(centres).query(c)
+    share = float((np.einsum("ij,ij->i", centres[j] - c, np.asarray(mesh.triangle_normals)[pick]) > 0).mean())
+    if share < 0.5:
+        mesh.triangles = o3d.utility.Vector3iVector(tri[:, ::-1].copy())
+        share = 1 - share
+    mesh.compute_vertex_normals()
+    return round(share, 3)
+
+
 def combine(mvs: o3d.geometry.PointCloud, fill: o3d.geometry.PointCloud, work: Path, depth=11, trim=0.03):
     """Screened Poisson (COLMAP's poisson_mesher, a separate process) over MVS + LiDAR fill points,
     then trimmed to within `trim` of the input points (3 cm: Poisson closes small gaps on plain volume
@@ -123,18 +149,28 @@ def run(package: ScanPackage, out: Path, depth_step: int = 1) -> dict:
     d.mkdir(exist_ok=True)
     c2w = load_poses(out / "poses.json")
     lidar_path = d / "lidar.ply"
-    if not lidar_path.exists():
+    if not lidar_path.exists() or lidar_path.stat().st_mtime < (out / "poses.json").stat().st_mtime:
         o3d.io.write_triangle_mesh(str(lidar_path), lidar_tsdf(package, c2w, step=depth_step))
     lidar = o3d.io.read_triangle_mesh(str(lidar_path))
     lidar.compute_vertex_normals()
     fused = out / "dense" / "fused.ply"
     mvs = mvs_points(fused) if fused.exists() else o3d.geometry.PointCloud()
-    if len(mvs.points):
-        orient_to_cameras(mvs, c2w[::15, :3, 3])
+    centres = c2w[::15, :3, 3]
     fill = lidar_fill(lidar, mvs)
-    mesh = combine(mvs, fill, d) if len(mvs.points) else lidar
+    orient_to_cameras(fill, centres)
+    cell_mm = None
+    if len(mvs.points):
+        orient_to_cameras(mvs, centres)
+        fill = crop_to_mvs(mvs, fill)
+        extent = float(np.ptp(np.asarray((mvs + fill).points), axis=0).max())
+        cell_mm = round(extent / 2 ** 11 * 1000, 2)
+        mesh = combine(mvs, fill, d)
+    else:
+        mesh = lidar
+    facing = face_cameras(mesh, centres)
     o3d.io.write_triangle_mesh(str(d / "mesh.ply"), mesh)
     write_glb(mesh, d / "mesh.glb")
     return {"mvs_points": len(mvs.points), "lidar_fill_points": len(fill.points),
             "mesh_vertices": len(mesh.vertices), "mesh_triangles": len(mesh.triangles),
-            "lidar_area_m2": round(lidar.get_surface_area(), 1)}
+            "lidar_area_m2": round(lidar.get_surface_area(), 1), "poisson_cell_mm": cell_mm,
+            "triangles_facing_cameras": facing}

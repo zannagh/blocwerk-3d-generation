@@ -68,10 +68,13 @@ def render_facet(f, views, depth, cache, small, scene, g, out: Path, flat=False,
     return stats, canvas
 
 
-def overview(canvases: list[np.ndarray], g: float, mm_per_px: float = 5.0) -> np.ndarray:
+def shrink(canvas: np.ndarray, g: float, mm_per_px: float = 5.0) -> np.ndarray:
     k = mm_per_px / (g * 1000)
-    small = [cv2.resize(c, (max(int(c.shape[1] / k), 1), max(int(c.shape[0] / k), 1)), interpolation=cv2.INTER_AREA)
-             for c in canvases]
+    return cv2.resize(canvas, (max(int(canvas.shape[1] / k), 1), max(int(canvas.shape[0] / k), 1)),
+                      interpolation=cv2.INTER_AREA)
+
+
+def overview(small: list[np.ndarray]) -> np.ndarray:
     h = max(s.shape[0] for s in small)
     row = [np.pad(s, ((h - s.shape[0], 0), (0, 10), (0, 0)), constant_values=255) for s in small]
     return np.concatenate(row, 1)
@@ -98,9 +101,10 @@ def run(package, out: Path, wall_model: Path, g: float = 0.0005) -> dict:
     for f in facets:
         stats, canvas = render_facet(f, views, depth, cache, small, depth.scene, g, d)
         rows.append(stats)
-        canvases.append(canvas)
+        canvases.append(shrink(canvas, g))  # keep only the overview-scale copy in memory
+        del canvas
         print(json.dumps(stats), flush=True)
-    cv2.imwrite(str(d / "overview-unrolled.jpg"), overview(canvases, g), [cv2.IMWRITE_JPEG_QUALITY, 88])
+    cv2.imwrite(str(d / "overview-unrolled.jpg"), overview(canvases), [cv2.IMWRITE_JPEG_QUALITY, 88])
     del canvases
     flat, _ = render_facet(facets[0], views, depth, cache, small, depth.scene, g, d, flat=True, tag="-flat")
     return {"mm_per_px": g * 1000, "facet_fit": fit_stats, "facets": rows,

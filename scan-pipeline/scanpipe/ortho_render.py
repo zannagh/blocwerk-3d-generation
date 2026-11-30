@@ -90,7 +90,12 @@ def fill_small_holes(img, label, g, max_area_m2=25e-4, max_width_m=0.015):
         return img, holes.astype(bool)
     n, comp, stats, _ = cv2.connectedComponentsWithStats(holes, connectivity=4)
     max_px = max_area_m2 / g ** 2
-    small = np.isin(comp, [i for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] <= max_px])
+    h, w = holes.shape
+    # a component touching the tile border may continue in the next tile: never "small"
+    inner = [i for i in range(1, n) if stats[i, cv2.CC_STAT_LEFT] > 0 and stats[i, cv2.CC_STAT_TOP] > 0
+             and stats[i, cv2.CC_STAT_LEFT] + stats[i, cv2.CC_STAT_WIDTH] < w
+             and stats[i, cv2.CC_STAT_TOP] + stats[i, cv2.CC_STAT_HEIGHT] < h]
+    small = np.isin(comp, [i for i in inner if stats[i, cv2.CC_STAT_AREA] <= max_px])
     k = max(int(max_width_m / g), 3)
     thick = cv2.morphologyEx(holes, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
     mask = (small | (holes.astype(bool) & ~thick.astype(bool))).astype(np.uint8)
