@@ -1,0 +1,65 @@
+"""scan-process <package-dir> --out <dir> [--gpu-pc] [--wall-model model.json] [--ground-truth dir]
+
+Runs the stages in order. Each stage writes <out>/<stage>/ and, when it finished, a marker
+<out>/.done/<stage>.json with its stats and runtime; a rerun skips finished stages
+(--from <stage> reruns that stage and everything after it).
+"""
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+from . import bench, stages
+from .package import ScanPackage
+
+ORDER = ["keyframes", "sfm", "poses", "eval-poses"]
+
+
+def parse(argv=None):
+    p = argparse.ArgumentParser(prog="scan-process", description=__doc__.splitlines()[0])
+    p.add_argument("package", type=Path)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--gpu-pc", action="store_true", help="run COLMAP (SfM, MVS) on the GPU PC over ssh")
+    p.add_argument("--wall-model", type=Path, help="wall geometry model.json (facets for the orthophotos)")
+    p.add_argument("--ground-truth", type=Path, help="Attic model dir (model.json, splat) for evaluation only")
+    p.add_argument("--from", dest="start", choices=ORDER, help="rerun from this stage")
+    p.add_argument("--only", choices=ORDER, help="run just this stage")
+    p.add_argument("--keep-remote", action="store_true", help="keep the job's data on the PC")
+    return p.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse(argv)
+    out = args.out.expanduser().resolve()
+    done = out / ".done"
+    done.mkdir(parents=True, exist_ok=True)
+    package = ScanPackage.open(args.package)
+    ctx = stages.Context(package=package, out=out, gpu_pc=args.gpu_pc, wall_model=args.wall_model,
+                         ground_truth=args.ground_truth, keep_remote=args.keep_remote)
+    todo = [args.only] if args.only else ORDER[ORDER.index(args.start):] if args.start else ORDER
+    forced = bool(args.start or args.only)
+    iteration = bench.iteration_id()
+    for name in todo:
+        marker = done / f"{name}.json"
+        if marker.exists() and not forced:
+            print(f"[{name}] done earlier, skipped", flush=True)
+            continue
+        fn = stages.STAGES[name]
+        if not fn.applies(ctx):
+            print(f"[{name}] not applicable, skipped", flush=True)
+            continue
+        print(f"[{name}] running", flush=True)
+        start = time.time()
+        ctx.remote_peaks = None
+        stats = fn(ctx)
+        seconds = round(time.time() - start, 1)
+        row = bench.record(out, iteration, name, seconds, ctx.host_of(name) == "gpu-pc", stats, ctx.remote_peaks)
+        with open(marker, "w") as handle:
+            json.dump({"stage": name, "seconds": seconds, "host": ctx.host_of(name), "iteration": iteration,
+                       "benchmark": row, "stats": stats}, handle, indent=1)
+        print(f"[{name}] finished in {seconds:.0f} s: {json.dumps(stats)[:400]}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

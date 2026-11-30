@@ -1,0 +1,24 @@
+[project]
+name = "scanpipe"
+version = "0.1.0"
+description = "Offline processing of BlocwerkCompanion scan packages: poses, dense surface, orthophotos"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy",
+  "scipy",
+  "opencv-contrib-python-headless",
+  "open3d",
+  "trimesh",
+  "pycolmap",
+  "pillow",
+]
+
+[project.scripts]
+scan-process = "scanpipe.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["scanpipe*"]
