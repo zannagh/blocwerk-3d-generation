@@ -4,8 +4,9 @@ Offline processing of a BlocwerkCompanion capture package (`blocwerk-scan/1`: 4K
 per-frame ARKit pose and intrinsics, LiDAR depth, IMU) into:
 
 - marker-free camera poses for every frame (`poses.json`),
-- (next change) a dense wall surface with hold relief and a height-aware orthophoto per wall facet,
-- per-stage stats and benchmarks (`.done/<stage>.json`, `runlog.jsonl`).
+- a dense wall surface with hold relief (`surface/mesh.ply`, `surface/mesh.glb`),
+- a height-aware orthophoto per wall facet plus an unrolled overview (`ortho/`),
+- `stats.json` with every number and the runtime per stage, and small review renders (`renders/`).
 
 Scan data, wall models and every image of the wall are private and never go into this repository.
 
@@ -19,7 +20,7 @@ venv/bin/scan-process <package-dir> --out <dir> [--gpu-pc] [--wall-model model.j
 
 | Option | Meaning |
 |---|---|
-| `--gpu-pc` | Run COLMAP (SfM and patch-match MVS) on the GPU PC over `ssh pc`. Without it SfM runs on the local CPU (slow: about 8 s per keyframe for features and 0.2 s per pair for matching, measured on an M4) and the dense stage is skipped (patch match needs CUDA); the surface is then LiDAR only. |
+| `--gpu-pc` | Run COLMAP (SfM and patch-match MVS) on the GPU PC over `ssh pc`. Without it SfM runs on the local CPU (slow: about 3 s per keyframe for features) and the dense stage is skipped (patch match needs CUDA); the surface is then LiDAR only. |
 | `--wall-model` | The wall's geometry model (`model.json` from the web app). Its facets define the orthophotos. Without it there are no orthophotos. |
 | `--ground-truth` | Evaluation only: a marker-solved wall model directory (`model.json` with markers, `splat.json`, `files/*.spz`). Adds marker reprojection, revisit misregistration and surface/hold metrics to `stats.json`. Never used to compute poses, surface or orthophotos. |
 | `--from <stage>` / `--only <stage>` | Rerun from a stage / just one stage. Every finished stage leaves `<out>/.done/<stage>.json`; a plain rerun skips those. |
@@ -40,8 +41,16 @@ when the host alias is not `pc`.
 | `sfm` | PC or local | COLMAP SIFT, pairs chosen from the ARKit poses (look-at points within 0.9 m and view directions within 55 degrees, plus sequential neighbours; ARKit drift is far below that radius, so loop closures across passes are found), matching with guided verification, global mapper. One shared `RADIAL` camera with focal and k1/k2 refined. |
 | `poses` | local | Robust similarity of the SfM camera centres onto ARKit's (gravity and origin); scale from LiDAR depth against the SfM depth of triangulated points; outlier keyframes dropped; every other frame from ARKit's relative motion to its neighbouring keyframes, blended by time. |
 | `eval-poses` | local | `--ground-truth` only: ArUco detection in the keyframes, the model placed by one rigid (and one similarity) fit minimising corner reprojection, per-frame reprojection error; revisit misregistration on the main facet. |
+| `dense` | PC | Up to 700 sharp, spread-out keyframes; COLMAP undistortion at 2400 px, patch match with geometric consistency, fusion. |
+| `surface` | local | LiDAR TSDF (1 cm) with the refined poses; MVS points (2.5 mm grid, outliers removed) plus LiDAR samples where MVS has nothing within 2 cm; screened Poisson; trimmed where it leaves the data. |
+| `eval-surface` | local | `--ground-truth` only: per facet completeness, median/p90 distance, hold cells reproduced against the splat; LiDAR-only vs combined. |
+| `ortho` | local | Facets from `--wall-model`, placed by ICP on the surface (no markers). Per facet at 0.5 mm/px: surface height per output pixel by ray casting, occlusion against each view's depth render, effective resolution per view (distance, incidence, motion blur, defocus), cell labels with smoothing, exposure gains, multi-band blending. The main facet is also rendered on the flat plane to measure seams before/after. |
+| `report` | local | `stats.json`, `renders/` (max 1600 px), and the web mesh of the main wall (`web/`). |
 
 ## Output format (stable)
 
 - `poses.json`: `{"schema": "blocwerk-poses/1", "scanId", "convention", "distortion": {"model": "radial", "k1", "k2"}, "stats", "frames": [{"frame", "t", "pose" (16, column-major camera-to-world, ARKit camera axes, ARKit world at LiDAR scale), "intrinsics": {"fx", "fy", "cx", "cy"}, "source": "sfm" | "interpolated"}]}`.
-- `runlog.jsonl`: one line per finished stage: iteration (date + git hash), stage, seconds, where it ran, inputs, peak memory.
+- `surface/mesh.ply`, `surface/mesh.glb`: the combined surface in the same world (metres, +y up); `surface/lidar.ply`: LiDAR-only TSDF.
+- `ortho/facet-<id>.jpg`: facet orthophoto; pixel (x, y) is facet coordinate a = a0 + (x + 0.5) g, b = b1 - (y + 0.5) g; `ortho/facets-world.json`: the model-to-world transform used.
+- `web/mesh.gltf.json` + `web/mesh-texture.jpg`: the main wall as a web mesh (500k triangles, ~15 MB, buffer embedded as base64; loads with three.js r128 GLTFLoader), textured with the height-aware orthophoto; facet frame (metres, x along, y up the facet, z out).
+- `stats.json`: `{"scanId", "stages": {<stage>: {"seconds", "host", "stats"}}, "runtime_s", "hosts"}`.

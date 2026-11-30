@@ -4,7 +4,7 @@ import socket
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import align, keyframes, sfm
+from . import align, dense, keyframes, ortho, report, sfm, surface
 from .package import ScanPackage
 from .runner import LocalRunner, PcRunner
 
@@ -71,3 +71,35 @@ def run_poses(ctx: Context) -> dict:
 def run_eval_poses(ctx: Context) -> dict:
     from .evaluation import poses as eval_poses
     return eval_poses.run(ctx)
+
+
+@stage("dense", applies=lambda ctx: ctx.gpu_pc)
+def run_dense(ctx: Context) -> dict:
+    runner = ctx.runner("dense")
+    stats = dense.run(ctx.out, runner)
+    ctx.remote_peaks = runner.peaks
+    if not ctx.keep_remote:
+        runner.cleanup()
+    return stats
+
+
+@stage("surface")
+def run_surface(ctx: Context) -> dict:
+    return surface.run(ctx.package, ctx.out)
+
+
+@stage("eval-surface", applies=lambda ctx: ctx.ground_truth is not None)
+def run_eval_surface(ctx: Context) -> dict:
+    from .evaluation import surface as eval_surface
+    return eval_surface.run(ctx)
+
+
+@stage("ortho", applies=lambda ctx: ctx.wall_model is not None)
+def run_ortho(ctx: Context) -> dict:
+    return ortho.run(ctx.package, ctx.out, ctx.wall_model)
+
+
+@stage("report")
+def run_report(ctx: Context) -> dict:
+    return report.run(ctx)
+
