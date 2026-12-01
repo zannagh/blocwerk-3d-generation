@@ -4,7 +4,7 @@ import socket
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import align, dense, keyframes, ortho, report, sfm, surface
+from . import align, dense, keyframes, ortho, panels, report, sfm, surface
 from .package import ScanPackage
 from .runner import LocalRunner, PcRunner
 
@@ -97,6 +97,11 @@ def run_eval_surface(ctx: Context) -> dict:
 @stage("ortho", applies=lambda ctx: ctx.wall_model is not None)
 def run_ortho(ctx: Context) -> dict:
     return ortho.run(ctx.package, ctx.out, ctx.wall_model)
+
+
+@stage("panels", applies=lambda ctx: ctx.wall_model is not None)
+def run_panels(ctx: Context) -> dict:
+    return panels.run(ctx.package, ctx.out, ctx.wall_model)
 
 
 @stage("report")

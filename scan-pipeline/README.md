@@ -5,7 +5,8 @@ per-frame ARKit pose and intrinsics, LiDAR depth, IMU) into:
 
 - marker-free camera poses for every frame (`poses.json`),
 - a dense wall surface with hold relief (`surface/mesh.ply`, `surface/mesh.glb`),
-- a height-aware orthophoto per wall facet plus an unrolled overview (`ortho/`),
+- a height-aware orthophoto per wall facet plus an unrolled overview and per-facet height maps (`ortho/`),
+- three perspective wall views as a phone would take them, with their camera poses (`panels/`),
 - `stats.json` with every number and the runtime per stage, and small review renders (`renders/`).
 
 Scan data, wall models and every image of the wall are private and never go into this repository.
@@ -45,6 +46,7 @@ when the host alias is not `pc`.
 | `surface` | local | LiDAR TSDF (1 cm) with the refined poses; MVS points (2.5 mm grid, outliers removed) plus LiDAR samples where MVS has nothing within 2 cm; screened Poisson; trimmed where it leaves the data. |
 | `eval-surface` | local | `--ground-truth` only: per facet completeness, median/p90 distance, hold cells reproduced against the splat; LiDAR-only vs combined. |
 | `ortho` | local | Facets from `--wall-model`, placed by ICP on the surface (no markers). Per facet at 0.5 mm/px: surface height per output pixel by ray casting, occlusion against each view's depth render, effective resolution per view (distance, incidence, motion blur, defocus), cell labels with smoothing, exposure gains, multi-band blending. The main facet is also rendered on the flat plane to measure seams before/after. |
+| `panels` | local | `--wall-model` only: three virtual phone photos of the textured surface (1x camera, 69 degree horizontal field of view, 4032x3024, no distortion, no roll, eye height 1.55 m): `panel-0-0` the whole wall from about 4.5 m, `panel--1-0` / `panel-1-0` the left and right ends from 3 m. Colours come from the keyframes, chosen and blended as for the orthophotos. |
 | `report` | local | `stats.json`, `renders/` (max 1600 px), and the web mesh of the main wall (`web/`). |
 
 ## Output format (stable)
@@ -52,5 +54,7 @@ when the host alias is not `pc`.
 - `poses.json`: `{"schema": "blocwerk-poses/1", "scanId", "convention", "distortion": {"model": "radial", "k1", "k2"}, "stats", "frames": [{"frame", "t", "pose" (16, column-major camera-to-world, ARKit camera axes, ARKit world at LiDAR scale), "intrinsics": {"fx", "fy", "cx", "cy"}, "source": "sfm" | "interpolated"}]}`.
 - `surface/mesh.ply`, `surface/mesh.glb`: the combined surface in the same world (metres, +y up); `surface/lidar.ply`: LiDAR-only TSDF.
 - `ortho/facet-<id>.jpg`: facet orthophoto; pixel (x, y) is facet coordinate a = a0 + (x + 0.5) g, b = b1 - (y + 0.5) g; `ortho/facets-world.json`: the model-to-world transform used.
+- `ortho/height-<id>.png` + `ortho/height.json`: surface height over the facet plane per orthophoto pixel (16-bit, `(h_mm + 50) * 10`, 0 = no data; positive is out of the wall).
+- `panels/panel-<col>-<row>.jpg` + `.facet.png` (model facet index per pixel, 255 = none) and `panels/panels.json`: `{"version": 1, "frame", "panels": {"panel-<col>-<row>": {"col", "row", "width", "height", "params": [f, cx, cy, 0, 0], "R" (9, row-major), "t" (3)}}}` with `x_cam = R X + t`, X in wall-model millimetres, OpenCV camera axes.
 - `web/mesh.gltf.json` + `web/mesh-texture.jpg`: the main wall as a web mesh (500k triangles, ~15 MB, buffer embedded as base64; loads with three.js r128 GLTFLoader), textured with the height-aware orthophoto; facet frame (metres, x along, y up the facet, z out).
 - `stats.json`: `{"scanId", "stages": {<stage>: {"seconds", "host", "stats"}}, "runtime_s", "hosts"}`.

@@ -86,10 +86,15 @@ def evaluate(dets, markers, frames, Ks, poses, similarity: bool) -> dict:
         return {"frames_with_markers": 0, "note": "too few markers seen to evaluate"}
     tri = np.array([triangulate(tracks[k]) for k in keys])
     model = np.array([markers[m][c] for m, c in keys])
-    s, R, t, res = robust_similarity(model, tri, scale=similarity)
+    s, R, t, res = robust_similarity(model, tri, scale=False)
     obs = observations(dets, markers, frames, Ks, poses)
-    s, R, t = refine_placement(obs, s, R, t, similarity)
+    s, R, t = refine_placement(obs, s, R, t, False)
     err = reprojection(obs, s, R, t)
+    if similarity:  # start from the rigid solution: triangulated outliers can mislead a free-scale start
+        s2, R2, t2 = refine_placement(obs, s, R, t, True)
+        err2 = reprojection(obs, s2, R2, t2)
+        if np.nanmedian(err2) <= np.nanmedian(err):
+            s, R, t, err = s2, R2, t2, err2
     ok = np.isfinite(err)
     per_frame = np.array([np.median(err[ok & (obs["frame"] == f)]) for f in np.unique(obs["frame"][ok])])
     tri_res = np.linalg.norm(model @ R.T * s + t - tri, axis=1)
@@ -123,12 +128,18 @@ def reprojection(obs, s, R, t) -> np.ndarray:
 
 
 def refine_placement(obs, s, R, t, similarity):
-    """Model placement minimising the corner reprojection error (robust, all frames at once)."""
+    """Model placement minimising the corner reprojection error (robust, all frames at once). Rotation
+    and scale act about the observed markers' centroid, so scale and translation stay decoupled."""
     from scipy.optimize import least_squares
     from scipy.spatial.transform import Rotation
 
+    c = obs["X"].mean(0)
+    base = c @ R.T * s + t  # world position of the centroid under the start placement
+
     def unpack(p):
-        return (np.exp(p[6]) if similarity else 1.0), Rotation.from_rotvec(p[:3]).as_matrix() @ R, p[3:6]
+        ss = s * np.exp(p[6]) if similarity else s
+        RR = Rotation.from_rotvec(p[:3]).as_matrix() @ R
+        return ss, RR, base + p[3:6] - ss * (RR @ c)
 
     def residual(p):
         ss, RR, tt = unpack(p)
@@ -137,8 +148,7 @@ def refine_placement(obs, s, R, t, similarity):
         z = np.maximum(x[:, 2:], 1e-3)
         return (x[:, :2] / z - obs["uv"]).ravel()
 
-    p0 = np.r_[np.zeros(3), t, np.log(s)]
-    p = least_squares(residual, p0, loss="soft_l1", f_scale=5.0, max_nfev=200).x
+    p = least_squares(residual, np.zeros(7), loss="soft_l1", f_scale=5.0, max_nfev=300, x_scale="jac").x
     return unpack(p)
 
 

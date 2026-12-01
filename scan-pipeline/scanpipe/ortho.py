@@ -55,12 +55,18 @@ def render_facet(f, views, depth, cache, small, scene, g, out: Path, flat=False,
     topv, tops, samples = label(views, depth, grid)
     gain = gains(views, depth, grid, topv, samples, small)
     canvas = np.zeros((grid.h, grid.w, 3), np.uint8)
-    seams, used, counts = render(grid, views, depth, cache, topv, gain, canvas)
+    heights = None if flat else np.zeros((grid.h, grid.w), np.uint16)
+    seams, used, counts = render(grid, views, depth, cache, topv, gain, canvas, heights)
     cv2.imwrite(str(out / f"facet-{f.fid}{tag}.jpg"), canvas, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    if heights is not None:
+        cv2.imwrite(str(out / f"height-{f.fid}.png"), heights)
     eff = np.clip(tops[..., 0] * 10 / 20 * 255, 0, 255).astype(np.uint8)
     cv2.imwrite(str(out / f"effres-{f.fid}{tag}.png"), cv2.applyColorMap(eff, cv2.COLORMAP_VIRIDIS))
     stats = facet_stats(f, topv, tops, g, seams)
     stats["views_used"] = len(used)
+    if heights is not None and (heights > 0).any():
+        mm = heights[heights > 0].astype(np.float32) / 10 - 50
+        stats["height_mm_p50_p99"] = np.percentile(mm, [50, 99]).round(1).tolist()
     stats["unseen_fallback_share"] = round(counts["fallback_px"] / max(counts["rendered_px"], 1), 4)
     stats["inpainted_share"] = round(counts["inpainted_px"] / max(counts["inpainted_px"] + counts["rendered_px"], 1), 4)
     gv = np.array(list(gain.values())) if gain else np.ones(1)
@@ -105,6 +111,12 @@ def run(package, out: Path, wall_model: Path, g: float = 0.0005) -> dict:
         del canvas
         print(json.dumps(stats), flush=True)
     cv2.imwrite(str(d / "overview-unrolled.jpg"), overview(canvases), [cv2.IMWRITE_JPEG_QUALITY, 88])
+    with open(d / "height.json", "w") as handle:
+        json.dump({"encoding": "u16 = (h_mm + 50) * 10, 0 = none", "scale_mm_per_unit": 0.1, "offset_mm": -50,
+                   "no_data": 0, "sign": "h_mm > 0 is out of the wall, along the facet's outward normal u x v",
+                   "grid": "same as facet-<id>.jpg: a = aMin + (x + 0.5) g, b = bMax - (y + 0.5) g",
+                   "facets": {r["facet"]: {"p50_mm": r.get("height_mm_p50_p99", [None, None])[0],
+                                           "p99_mm": r.get("height_mm_p50_p99", [None, None])[1]} for r in rows}}, handle)
     del canvases
     flat, _ = render_facet(facets[0], views, depth, cache, small, depth.scene, g, d, flat=True, tag="-flat")
     return {"mm_per_px": g * 1000, "facet_fit": fit_stats, "facets": rows,

@@ -135,7 +135,13 @@ def _highpass(img):
     return gray - cv2.GaussianBlur(gray, (0, 0), 3)
 
 
-def render(grid, views, depth, cache, topv, gains, canvas, eff_cells=None):
+def height_code(height, hit):
+    """u16 = round((h_mm + 50) * 10), 0 = no surface (the app's height-map encoding)."""
+    code = np.clip(np.round((height * 1000 + 50) * 10), 1, 65535).astype(np.uint16)
+    return np.where(hit, code, 0).astype(np.uint16)
+
+
+def render(grid, views, depth, cache, topv, gains, canvas, heights=None):
     """Fills `canvas` (h, w, 3 uint8) tile by tile; returns seam rows and the label usage."""
     seams, used = [], set()
     counts = {"inpainted_px": 0, "rendered_px": 0, "fallback_px": 0}
@@ -148,6 +154,10 @@ def render(grid, views, depth, cache, topv, gains, canvas, eff_cells=None):
             if (order[..., 0] < 0).all():
                 continue
             X, nrm, height = grid.surface(xs.astype(float), ys.astype(float))
+            if heights is not None and grid.last_hit is not None:
+                hc = height_code(height, grid.last_hit)
+                heights[y0:min(y0 + TILE, grid.h), x0:min(x0 + TILE, grid.w)] = \
+                    hc[y0 - ya:y0 - ya + min(TILE, grid.h - y0), x0 - xa:x0 - xa + min(TILE, grid.w - x0)]
             label, warped, fallback = tile_views(views, depth, cache, X, nrm, order, gains)
             img, filled = fill_small_holes(blend(label, warped), label, grid.g)
             canvas[y0:min(y0 + TILE, grid.h), x0:min(x0 + TILE, grid.w)] = \

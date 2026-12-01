@@ -30,6 +30,7 @@ class FacetGrid:
     scene: object
     flat: bool = False
     h_max: float = 0.40
+    last_hit: object = None  # hit mask of the last surface() call (height maps)
 
     def plane(self, x, y):
         f = self.facet
@@ -51,6 +52,7 @@ class FacetGrid:
         nrm = hit["primitive_normals"].numpy().reshape(P0.shape)
         # front faces only (steep hold sides included); a back face means the ray started behind a surface
         ok = np.isfinite(t) & (t < self.h_max + 0.10) & (nrm @ n > -0.05)
+        self.last_hit = ok
         height = np.where(ok, self.h_max - t, 0.0).astype(np.float32)
         nrm = np.where(ok[..., None], nrm, n)
         return P0 + height[..., None] * n, nrm, height
@@ -70,7 +72,7 @@ def cell_samples(grid: FacetGrid):
     return X, nrm, (ch, cw)
 
 
-def view_scores(views, depth, j, X, nrm, shape, margin=24):
+def view_scores(views, depth, j, X, nrm, shape, margin=24, ref_centre=None):
     u, v, z, dist = views.project(j, X)
     W, H = views.size
     to_cam = views.c2w[j, :3, 3] - X
@@ -81,6 +83,10 @@ def view_scores(views, depth, j, X, nrm, shape, margin=24):
         return None
     ok[ok] = depth.visible(j, u[ok], v[ok], dist[ok])
     eff = np.where(ok, views.effective(j, dist, cos), 0.0)
+    if ref_centre is not None:  # perspective renders: prefer real views from the virtual camera's direction
+        a = X - ref_centre
+        cos_dir = np.einsum("...i,...i->...", a, -to_cam) / np.maximum(np.linalg.norm(a, axis=-1) * dist, 1e-9)
+        eff = eff * np.clip(cos_dir, 0, 1) ** 2
     ch, cw = shape
     e = eff.reshape(ch, 2, cw, 2)
     k = ok.reshape(ch, 2, cw, 2).sum((1, 3))
@@ -95,13 +101,13 @@ def candidate_views(views, facet, max_dist=4.0):
     return np.nonzero(near & facing)[0]
 
 
-def label(views, depth, grid: FacetGrid):
+def label(views, depth, grid, candidates=None):
     X, nrm, shape = cell_samples(grid)
     n = shape[0] * shape[1]
     topv = np.full((n, TOP_K), -1, int)
     tops = np.zeros((n, TOP_K))
-    for j in candidate_views(views, grid.facet):
-        r = view_scores(views, depth, j, X, nrm, shape)
+    for j in candidate_views(views, grid.facet) if candidates is None else candidates:
+        r = view_scores(views, depth, j, X, nrm, shape, ref_centre=getattr(grid, "ref_centre", None))
         if r is None or not (r[0] > 0).any():
             continue
         s = r[0]
