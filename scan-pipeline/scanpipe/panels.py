@@ -1,0 +1,166 @@
+"""Perspective panel renders of the textured dense surface: the user-facing 2D wall view.
+
+Like a person photographing the wall with a phone (1x camera, 69 degree horizontal field of view,
+4032x3024, no distortion, no roll, eye height 1.55 m, axis horizontal or pitched up at most 10 degrees
+and perpendicular to the main wall's horizontal direction):
+- panel-0-0: the whole wall from far enough back (about 4.5 m),
+- panel--1-0 / panel-1-0: the left and right ends from 3 m.
+Each pixel's colour comes from the real keyframes (best effective resolution from a similar direction),
+blended like the orthophotos. Writes panels/panel-<col>-<row>.jpg, panel-<col>-<row>.facet.png (facet
+index in model order, 255 = none) and panels/panels.json in the app's panel-pose format (world->camera
+x_cam = R X + t, X in wall-model millimetres, OpenCV axes).
+"""
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+import open3d as o3d
+
+from . import facets as facet_model
+from .ortho_labels import gains, label
+from .ortho_render import render
+from .ortho_views import DepthRenders, ImageCache, load_views
+
+W, H, HFOV = 4032, 3024, 69.0
+EYE, NEAR, WIDE, MAX_PITCH = 1.55, 3.0, 4.5, 10.0
+UP = np.array([0.0, 1.0, 0.0])
+
+
+@dataclass
+class CameraGrid:
+    """A virtual pinhole camera exposing the FacetGrid interface used by label() and render()."""
+    C: np.ndarray
+    Rw: np.ndarray  # world -> camera rows (OpenCV: x right, y down, z forward)
+    f: float
+    scene: object
+    w: int = W
+    h: int = H
+    g: float = 0.001  # ~mm per px on the wall, for hole sizes
+    flat: bool = False
+    last_hit: object = None
+    facet: object = None
+
+    @property
+    def ref_centre(self):
+        return self.C
+
+    def surface(self, x, y):
+        d = np.stack([(x + 0.5 - self.w / 2) / self.f, (y + 0.5 - self.h / 2) / self.f, np.ones_like(x)], -1)
+        d = (d / np.linalg.norm(d, axis=-1, keepdims=True)) @ self.Rw
+        rays = np.concatenate([np.broadcast_to(self.C, d.shape), d], -1).astype(np.float32)
+        hit = self.scene.cast_rays(o3d.core.Tensor(rays.reshape(-1, 6)))
+        t = hit["t_hit"].numpy().reshape(d.shape[:-1])
+        nrm = hit["primitive_normals"].numpy().reshape(d.shape)
+        nrm = np.where((np.einsum("...i,...i->...", nrm, d) > 0)[..., None], -nrm, nrm)
+        ok = np.isfinite(t)
+        X = np.where(ok[..., None], self.C + t[..., None] * d, np.nan)
+        return X, nrm, np.zeros(d.shape[:-1], np.float32)
+
+
+def camera(C, pitch_deg, out_dir):
+    p = np.radians(pitch_deg)
+    z = -out_dir * np.cos(p) + UP * np.sin(p)
+    x = np.cross(z, UP)
+    x /= np.linalg.norm(x)
+    return np.stack([x, np.cross(z, x), z])
+
+
+def layout(facets, floor_y):
+    """Camera centres and pitches of the three standpoints, from the facets in the scan world."""
+    f0 = facets[0]
+    out = f0.n.copy()
+    out[1] = 0
+    out /= np.linalg.norm(out)
+    right = np.cross(UP, out)
+    eye = floor_y + EYE
+    c0 = f0.point((f0.a0 + f0.a1) / 2, (f0.b0 + f0.b1) / 2)
+    q = c0 + (eye - c0[1]) / f0.v[1] * f0.v  # main wall plane at eye height
+    corners = np.array([f.point(a, b) for f in facets for a in (f.a0, f.a1) for b in (f.b0, f.b1)])
+    across = (corners - q) @ right
+    lo, hi = across.min(), across.max()
+    half = np.tan(np.radians(HFOV / 2))
+    stands = {(0, 0): ((lo + hi) / 2, WIDE),
+              (-1, 0): (lo - 0.2 + NEAR * half, NEAR), (1, 0): (hi + 0.2 - NEAR * half, NEAR)}
+    vhalf = np.degrees(np.arctan(half * H / W))
+    result = {}
+    for key, (off, dist) in stands.items():
+        C = q + right * off + out * dist
+        rel = corners - C
+        top = np.degrees(np.arctan2(rel[:, 1], np.maximum(-(rel @ out), 0.3))).max()
+        result[key] = (C, float(np.clip(top + 2 - vhalf, 0, MAX_PITCH)), dist)
+    return result, out
+
+
+def fill_empty_cells(topv: np.ndarray) -> np.ndarray:
+    """Cells without any scored view take the view order of the nearest cell that has one; render()
+    then still checks visibility per pixel and falls back if needed."""
+    from scipy.ndimage import distance_transform_edt
+    empty = topv[..., 0] < 0
+    if not empty.any() or empty.all():
+        return topv
+    _, (iy, ix) = distance_transform_edt(empty, return_indices=True)
+    return topv[iy, ix]
+
+
+def facet_index(grid: CameraGrid, model_facets, M) -> np.ndarray:
+    """Per pixel: index of the model facet the surface point lies on (model order), 255 = none."""
+    out = np.full((grid.h, grid.w), 255, np.uint8)
+    R, t = M[:3, :3], M[:3, 3]
+    for y0 in range(0, grid.h, 512):
+        ys, xs = np.mgrid[y0:min(y0 + 512, grid.h), 0:grid.w].astype(float)
+        X, _, _ = grid.surface(xs, ys)
+        Xm = (X - t) @ R  # scan world -> model metres (rigid)
+        best = np.full(X.shape[:-1], 0.45)
+        for i, f in enumerate(model_facets):
+            a, b, n = f.to_abn(Xm)
+            inside = (a > f.a0 - 0.01) & (a < f.a1 + 0.01) & (b > f.b0 - 0.01) & (b < f.b1 + 0.01) & (np.abs(n) < best)
+            best = np.where(inside, np.abs(n), best)
+            out[y0:y0 + len(ys)][inside] = i
+    return out
+
+
+def pose_entry(col, row, Rw, C, f, M, w=W, h=H):
+    """The app's panel pose: x_cam = R X + t with X in wall-model millimetres."""
+    R = Rw @ M[:3, :3]
+    t = 1000.0 * Rw @ (M[:3, 3] - C)
+    return {"col": col, "row": row, "width": w, "height": h, "params": [round(f, 3), w / 2, h / 2, 0, 0],
+            "R": R.ravel().round(9).tolist(), "t": t.round(3).tolist(), "observations": 0, "rmsPx": 0, "medianPx": 0}
+
+
+def run(package, out: Path, wall_model: Path, size=(W, H)) -> dict:
+    w, h = size
+    d = out / "panels"
+    d.mkdir(exist_ok=True)
+    M = np.array(json.load(open(out / "ortho" / "facets-world.json"))["model_to_world"])
+    model_facets = facet_model.load_facets(wall_model)
+    facets = facet_model.transform(model_facets, M)
+    mesh = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
+    floor_y = float(np.percentile(np.asarray(mesh.vertices)[:, 1], 1))
+    views = load_views(package, out)
+    depth = DepthRenders(views, mesh)
+    cache, small = ImageCache(views, 24), ImageCache(views, 2000, reduce=8)
+    f = (w / 2) / np.tan(np.radians(HFOV / 2))
+    stands, out_dir = layout(facets, floor_y)
+    doc, stats = {"version": 1, "frame": "wall model (model.json Json), millimetres", "panels": {}}, {}
+    for (col, row), (C, pitch, dist) in stands.items():
+        name = f"panel-{col}-{row}"
+        Rw = camera(C, pitch, out_dir)
+        grid = CameraGrid(C, Rw, f, depth.scene, w=w, h=h, g=0.001 * W / w)
+        topv, tops, samples = label(views, depth, grid, candidates=np.arange(len(views.frames)))
+        topv = fill_empty_cells(topv)
+        gain = gains(views, depth, grid, topv, samples, small)
+        canvas = np.zeros((h, w, 3), np.uint8)
+        render(grid, views, depth, cache, topv, gain, canvas)
+        idx = facet_index(grid, model_facets, M)
+        hitless = idx == 255
+        canvas[hitless & (canvas.sum(-1) == 0)] = 128
+        cv2.imwrite(str(d / f"{name}.jpg"), canvas, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        cv2.imwrite(str(d / f"{name}.facet.png"), idx)
+        doc["panels"][name] = pose_entry(col, row, Rw, C, f, M, w, h)
+        stats[name] = {"distance_m": round(dist, 2), "pitch_deg": round(pitch, 1),
+                       "eye_height_m": round(float(C[1] - floor_y), 2), "covered": round(float((~hitless).mean()), 3)}
+    (d / "panels.json").write_text(json.dumps(doc, indent=1))
+    return stats
