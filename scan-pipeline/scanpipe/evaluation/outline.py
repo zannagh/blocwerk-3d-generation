@@ -7,7 +7,7 @@ around the facet plane, closed over small gaps.
 """
 
 import numpy as np
-from scipy.ndimage import binary_closing
+from scipy.ndimage import binary_closing, binary_fill_holes
 
 from ..facets import Facet
 
@@ -22,6 +22,14 @@ def in_front_of_overhang(points: np.ndarray, overhang: Facet) -> np.ndarray:
     return (points - overhang.origin) @ overhang.n > 0.03
 
 
+def close_outline(mask: np.ndarray) -> np.ndarray:
+    """Closes small gaps without eating the rectangle's edges (padded first: the closing's erosion treats
+    the border as empty) and fills holes, e.g. under wide holds that hide the plane from the splat."""
+    pad = CLOSING_CELLS + 1
+    closed = binary_closing(np.pad(mask, pad), iterations=CLOSING_CELLS)
+    return binary_fill_holes(closed)[pad:-pad, pad:-pad]
+
+
 def panel_mask(f: Facet, splat: np.ndarray) -> np.ndarray:
     """Boolean (rows, cols) grid over the facet rectangle: cells with splat surface near the plane."""
     cols = int(np.ceil((f.a1 - f.a0) / CELL))
@@ -31,17 +39,23 @@ def panel_mask(f: Facet, splat: np.ndarray) -> np.ndarray:
     ia = ((a[keep] - f.a0) // CELL).astype(int)
     ib = ((b[keep] - f.b0) // CELL).astype(int)
     count = np.bincount(ib * cols + ia, minlength=rows * cols).reshape(rows, cols)
-    return binary_closing(count >= MIN_POINTS, iterations=CLOSING_CELLS)
+    return close_outline(count >= MIN_POINTS)
 
 
-def region_of(f: Facet, splat: np.ndarray, overhang: Facet):
+def region_of(f: Facet, splat: np.ndarray, overhang: Facet, cache: dict | None = None):
     """Returns a function giving, for model-space points, whether they count for facet `f`'s score.
 
     Side panels use the splat outline. The other facets keep the old rule: the main planes count whole,
-    the rest only in front of the overhang. A panel without splat surface falls back to that rule too."""
+    the rest only in front of the overhang. A panel without splat surface falls back to that rule too.
+    `cache` (fid -> mask) saves recomputing a panel's mask when the same splat scores several meshes."""
     if f.fid in ("0", "2", "4"):
         return lambda p: np.ones(len(p), bool)
-    mask = panel_mask(f, splat) if f.fid in PANEL_FACETS else None
+    mask = None
+    if f.fid in PANEL_FACETS:
+        cache = {} if cache is None else cache
+        if f.fid not in cache:
+            cache[f.fid] = panel_mask(f, splat)
+        mask = cache[f.fid]
     if mask is None or not mask.any():
         return lambda p: in_front_of_overhang(p, overhang)
 

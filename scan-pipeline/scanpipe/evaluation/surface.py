@@ -43,7 +43,7 @@ def splat_distance(f, local: np.ndarray, splat_tree: cKDTree, visible) -> dict:
     return {"to_splat_median_cm": round(float(np.median(d) * 100), 2), "to_splat_p90_cm": round(float(np.percentile(d, 90) * 100), 2)}
 
 
-def evaluate_mesh(path: Path, facets, M: np.ndarray, splat) -> dict:
+def evaluate_mesh(path: Path, facets, M: np.ndarray, splat, masks: dict | None = None) -> dict:
     mesh = o3d.io.read_triangle_mesh(str(path))
     pts = np.asarray(mesh.sample_points_uniformly(int(mesh.get_surface_area() / 0.004 ** 2)).points)
     scale = np.cbrt(np.linalg.det(M[:3, :3]))
@@ -53,7 +53,7 @@ def evaluate_mesh(path: Path, facets, M: np.ndarray, splat) -> dict:
     splat_tree = cKDTree(splat)
     rows = {}
     for f in facets:
-        vis = region_of(f, splat, overhang)
+        vis = region_of(f, splat, overhang, masks)
         rows[f.fid] = {"name": f.name, **geometry_metrics(f, local, tree, M, vis),
                        **splat_distance(f, local, splat_tree, vis), **hold_metrics(f, local, splat, vis)}
     return rows
@@ -79,8 +79,9 @@ def run(ctx) -> dict:
     lidar, combined = ctx.out / "surface" / "lidar.ply", ctx.out / "surface" / "mesh.ply"
     M = refine(M, facets, lidar)
     splat = splat_points(ctx.ground_truth)
-    result = {"lidar_only": evaluate_mesh(lidar, facets, M, splat),
-              "mvs_plus_lidar": evaluate_mesh(combined, facets, M, splat)}
+    masks: dict = {}
+    result = {"lidar_only": evaluate_mesh(lidar, facets, M, splat, masks),
+              "mvs_plus_lidar": evaluate_mesh(combined, facets, M, splat, masks)}
     with open(ctx.out / "eval" / "eval-surface.json", "w") as handle:
         json.dump(result, handle, indent=1)
     return result
