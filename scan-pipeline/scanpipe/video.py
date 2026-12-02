@@ -12,9 +12,12 @@ def _hwaccel() -> list[str]:
 
 
 def decode_gray(path: Path, width: int, height: int):
-    """Yields every frame of one file as a downscaled grey uint8 image."""
-    command = ["ffmpeg", "-v", "error", *_hwaccel(), "-i", str(path),
-               "-vf", f"scale={width}:{height}:flags=area,format=gray", "-f", "rawvideo", "-"]
+    """Yields every frame of one file as a downscaled grey uint8 image. Variable-frame-rate files pass
+    through as stored: without passthrough, ffmpeg's rawvideo output duplicates frames to fill gaps, so
+    the count no longer matches the manifest (scan 3: 1709 decoded for 1703 stored)."""
+    command = ["ffmpeg", "-v", "fatal", *_hwaccel(), "-i", str(path),
+               "-vf", f"scale={width}:{height}:flags=area,format=gray", "-fps_mode", "passthrough",
+               "-f", "rawvideo", "-"]
     process = subprocess.Popen(command, stdout=subprocess.PIPE, bufsize=width * height * 4)
     size = width * height
     try:
