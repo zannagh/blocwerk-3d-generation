@@ -26,6 +26,7 @@ from .ortho_views import DepthRenders, ImageCache, load_views
 
 W, H, HFOV = 4032, 3024, 69.0
 EYE, NEAR, WIDE, MAX_PITCH = 1.55, 3.0, 4.5, 10.0
+PHOTO_COL = 10  # photo-view panels: col 10, 11, ... (row 0)
 UP = np.array([0.0, 1.0, 0.0])
 
 
@@ -105,6 +106,16 @@ def fill_empty_cells(topv: np.ndarray) -> np.ndarray:
     return topv[iy, ix]
 
 
+def render_camera(grid: CameraGrid, views, depth, cache, small) -> np.ndarray:
+    """The keyframe texture seen through a virtual camera (black where no view sees the surface)."""
+    topv, _, samples = label(views, depth, grid, candidates=np.arange(len(views.frames)))
+    topv = fill_empty_cells(topv)
+    gain = gains(views, depth, grid, topv, samples, small)
+    canvas = np.zeros((grid.h, grid.w, 3), np.uint8)
+    render(grid, views, depth, cache, topv, gain, canvas)
+    return canvas
+
+
 def facet_index(grid: CameraGrid, model_facets, M) -> np.ndarray:
     """Per pixel: index of the model facet the surface point lies on (model order), 255 = none."""
     out = np.full((grid.h, grid.w), 255, np.uint8)
@@ -130,10 +141,45 @@ def pose_entry(col, row, Rw, C, f, M, w=W, h=H):
             "R": R.ravel().round(9).tolist(), "t": t.round(3).tolist(), "observations": 0, "rmsPx": 0, "medianPx": 0}
 
 
+@dataclass
+class PanelScene:
+    """What every panel render shares: views, occlusion, image caches, photos, model placement."""
+    views: object
+    depth: object
+    caches: tuple
+    layers: list
+    model_facets: list
+    M: np.ndarray
+    out: Path
+
+
+def write_panel(ps: PanelScene, name: str, col: int, row: int, grid: CameraGrid, doc: dict) -> dict:
+    from .photos import colour_panel
+    d = ps.out / "panels"
+    render = render_camera(grid, ps.views, ps.depth, *ps.caches)
+    canvas, colour = colour_panel(render, grid, ps.layers)
+    idx = facet_index(grid, ps.model_facets, ps.M)
+    hitless = idx == 255
+    for img in (canvas, render):
+        img[hitless & (img.sum(-1) == 0)] = 128
+    cv2.imwrite(str(d / f"{name}.jpg"), canvas, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    if colour is not None:  # the keyframe colours before the photo reference, for comparison
+        cv2.imwrite(str(d / f"{name}.keyframes.jpg"), render, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    cv2.imwrite(str(d / f"{name}.facet.png"), idx)
+    doc["panels"][name] = pose_entry(col, row, grid.Rw, grid.C, grid.f, ps.M, grid.w, grid.h)
+    stats = {"covered": round(float((~hitless).mean()), 3)}
+    if colour is not None:
+        stats["photo_colour"] = {k: v for k, v in colour.items() if k != "curve_at_64_128_192"}
+    return stats
+
+
 def run(package, out: Path, wall_model: Path, size=(W, H)) -> dict:
+    """Writes the standpoint panels and, when the photos stage registered photos, one level panel at
+    each photo's camera ("photo view", col PHOTO_COL + i, the photo's lens and size)."""
+    from .photos import load_registered
+    from .photos_render import photo_grid
     w, h = size
-    d = out / "panels"
-    d.mkdir(exist_ok=True)
+    (out / "panels").mkdir(exist_ok=True)
     M = np.array(json.load(open(out / "ortho" / "facets-world.json"))["model_to_world"])
     model_facets = facet_model.load_facets(wall_model)
     facets = facet_model.transform(model_facets, M)
@@ -141,26 +187,21 @@ def run(package, out: Path, wall_model: Path, size=(W, H)) -> dict:
     floor_y = float(np.percentile(np.asarray(mesh.vertices)[:, 1], 1))
     views = load_views(package, out)
     depth = DepthRenders(views, mesh)
-    cache, small = ImageCache(views, 24), ImageCache(views, 2000, reduce=8)
+    ps = PanelScene(views, depth, (ImageCache(views, 24), ImageCache(views, 2000, reduce=8)),
+                    load_registered(out, depth.scene), model_facets, M, out)
     f = (w / 2) / np.tan(np.radians(HFOV / 2))
     stands, out_dir = layout(facets, floor_y)
     doc, stats = {"version": 1, "frame": "wall model (model.json Json), millimetres", "panels": {}}, {}
     for (col, row), (C, pitch, dist) in stands.items():
-        name = f"panel-{col}-{row}"
-        Rw = camera(C, pitch, out_dir)
-        grid = CameraGrid(C, Rw, f, depth.scene, w=w, h=h, g=0.001 * W / w)
-        topv, tops, samples = label(views, depth, grid, candidates=np.arange(len(views.frames)))
-        topv = fill_empty_cells(topv)
-        gain = gains(views, depth, grid, topv, samples, small)
-        canvas = np.zeros((h, w, 3), np.uint8)
-        render(grid, views, depth, cache, topv, gain, canvas)
-        idx = facet_index(grid, model_facets, M)
-        hitless = idx == 255
-        canvas[hitless & (canvas.sum(-1) == 0)] = 128
-        cv2.imwrite(str(d / f"{name}.jpg"), canvas, [cv2.IMWRITE_JPEG_QUALITY, 90])
-        cv2.imwrite(str(d / f"{name}.facet.png"), idx)
-        doc["panels"][name] = pose_entry(col, row, Rw, C, f, M, w, h)
-        stats[name] = {"distance_m": round(dist, 2), "pitch_deg": round(pitch, 1),
-                       "eye_height_m": round(float(C[1] - floor_y), 2), "covered": round(float((~hitless).mean()), 3)}
-    (d / "panels.json").write_text(json.dumps(doc, indent=1))
+        grid = CameraGrid(C, camera(C, pitch, out_dir), f, depth.scene, w=w, h=h, g=0.001 * W / w)
+        stats[f"panel-{col}-{row}"] = {"distance_m": round(dist, 2), "pitch_deg": round(pitch, 1),
+                                       "eye_height_m": round(float(C[1] - floor_y), 2),
+                                       **write_panel(ps, f"panel-{col}-{row}", col, row, grid, doc)}
+    for i, layer in enumerate(ps.layers):
+        grid = photo_grid(layer.cam, depth.scene, scale=w / layer.cam.width, level=True)
+        name = f"panel-{PHOTO_COL + i}-0"
+        stats[name] = {"photo_view": True, "eye_height_m": round(float(grid.C[1] - floor_y), 2),
+                       **write_panel(ps, name, PHOTO_COL + i, 0, grid, doc)}
+        doc["panels"][name]["photoView"] = True
+    (out / "panels" / "panels.json").write_text(json.dumps(doc, indent=1))
     return stats

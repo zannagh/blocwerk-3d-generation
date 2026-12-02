@@ -1,4 +1,4 @@
-"""scan-process <package-dir> --out <dir> [--gpu-pc] [--wall-model model.json] [--ground-truth dir]
+"""scan-process <package-dir> --out <dir> [--gpu-pc] [--wall-model model.json] [--ground-truth dir] [--photos ...]
 
 Runs the stages in order. Each stage writes <out>/<stage>/ and, when it finished, a marker
 <out>/.done/<stage>.json with its stats and runtime; a rerun skips finished stages
@@ -13,7 +13,7 @@ from pathlib import Path
 from . import bench, stages
 from .package import ScanPackage
 
-ORDER = ["keyframes", "sfm", "poses", "eval-poses", "dense", "surface", "eval-surface", "ortho", "panels", "report"]
+ORDER = ["keyframes", "sfm", "poses", "eval-poses", "dense", "surface", "eval-surface", "ortho", "photos", "panels", "report"]
 
 
 def parse(argv=None):
@@ -23,6 +23,8 @@ def parse(argv=None):
     p.add_argument("--gpu-pc", action="store_true", help="run COLMAP (SfM, MVS) on the GPU PC over ssh")
     p.add_argument("--wall-model", type=Path, help="wall geometry model.json (facets for the orthophotos)")
     p.add_argument("--ground-truth", type=Path, help="Attic model dir (model.json, splat) for evaluation only")
+    p.add_argument("--photos", type=Path, nargs="+", help="still photos of the wall (files or folders; HEIC, JPEG):"
+                   " registered, used as colour reference and as photo-view panels")
     p.add_argument("--from", dest="start", choices=ORDER, help="rerun from this stage")
     p.add_argument("--only", choices=ORDER, help="run just this stage")
     p.add_argument("--keep-remote", action="store_true", help="keep the job's data on the PC")
@@ -36,7 +38,7 @@ def main(argv=None):
     done.mkdir(parents=True, exist_ok=True)
     package = ScanPackage.open(args.package)
     ctx = stages.Context(package=package, out=out, gpu_pc=args.gpu_pc, wall_model=args.wall_model,
-                         ground_truth=args.ground_truth, keep_remote=args.keep_remote)
+                         ground_truth=args.ground_truth, keep_remote=args.keep_remote, photos=args.photos)
     todo = [args.only] if args.only else ORDER[ORDER.index(args.start):] if args.start else ORDER
     forced = bool(args.start or args.only)
     iteration = bench.iteration_id()

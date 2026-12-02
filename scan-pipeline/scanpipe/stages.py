@@ -4,7 +4,7 @@ import socket
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import align, dense, keyframes, ortho, panels, report, sfm, surface
+from . import align, dense, keyframes, ortho, panels, photos, report, sfm, surface
 from .package import ScanPackage
 from .runner import LocalRunner, PcRunner
 
@@ -20,6 +20,7 @@ class Context:
     ground_truth: Path | None = None
     keep_remote: bool = False
     remote_peaks: dict | None = None
+    photos: list[Path] | None = None
 
     def dir(self, name: str) -> Path:
         d = self.out / name
@@ -97,6 +98,11 @@ def run_eval_surface(ctx: Context) -> dict:
 @stage("ortho", applies=lambda ctx: ctx.wall_model is not None)
 def run_ortho(ctx: Context) -> dict:
     return ortho.run(ctx.package, ctx.out, ctx.wall_model)
+
+
+@stage("photos", applies=lambda ctx: bool(ctx.photos))
+def run_photos(ctx: Context) -> dict:
+    return photos.run(ctx.package, ctx.out, ctx.photos, ctx.wall_model, ctx.ground_truth)
 
 
 @stage("panels", applies=lambda ctx: ctx.wall_model is not None)
