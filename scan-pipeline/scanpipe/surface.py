@@ -64,10 +64,18 @@ def lidar_fill(lidar: o3d.geometry.TriangleMesh, mvs: o3d.geometry.PointCloud, f
     return fill
 
 
-def crop_to_mvs(mvs: o3d.geometry.PointCloud, fill: o3d.geometry.PointCloud, margin=0.3):
+def crop_box(mvs_points: np.ndarray, margin=0.3, reach=0.45) -> tuple[np.ndarray, np.ndarray]:
+    """The MVS 1-99 % box plus `margin`, with `reach` more along the two longest axes (the wall plane).
+    Plain end and side walls give few MVS points, so they can lie well beyond the MVS box edge."""
+    lo, hi = np.percentile(mvs_points, 1, axis=0), np.percentile(mvs_points, 99, axis=0)
+    pad = np.full(3, margin)
+    pad[np.argsort(hi - lo)[1:]] += reach
+    return lo - pad, hi + pad
+
+
+def crop_to_mvs(mvs: o3d.geometry.PointCloud, fill: o3d.geometry.PointCloud, margin=0.3, reach=0.45):
     """LiDAR fill only inside the MVS region (the wall), so Poisson's box and cell size stay small."""
-    pts = np.asarray(mvs.points)
-    lo, hi = np.percentile(pts, 1, axis=0) - margin, np.percentile(pts, 99, axis=0) + margin
+    lo, hi = crop_box(np.asarray(mvs.points), margin, reach)
     f = np.asarray(fill.points)
     keep = np.nonzero(((f >= lo) & (f <= hi)).all(1))[0]
     return fill.select_by_index(keep)
