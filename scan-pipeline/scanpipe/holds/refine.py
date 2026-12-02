@@ -7,6 +7,7 @@ surface rules out, merges duplicates across panels and writes each remaining hol
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -59,7 +60,31 @@ def row(d: Detection) -> dict:
             "panel": d.panel, "grown": d.grown, "outlineMm": d.outline}
 
 
-def main(argv=None):
+def weight(text: str) -> tuple[str, float]:
+    """`name=factor` from the command line; a factor is a number, 0 or more."""
+    name, sep, factor = text.rpartition("=")
+    try:
+        value = float(factor)
+    except ValueError:
+        value = -1.0
+    if not sep or not name or not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(f"{text!r} is not NAME=FACTOR with a factor of 0 or more")
+    return name, value
+
+
+def rules_from(args, p) -> filters.Rules:
+    if args.min_views < 0:
+        p.error("--min-views must be 0 or more")
+    if not math.isfinite(args.min_support) or args.min_support < 0:
+        p.error("--min-support must be 0 or more")
+    if args.min_views and args.min_support:
+        p.error("use --min-views or --min-support, not both")
+    if args.weight and not args.min_support:
+        p.error("--weight needs --min-support")
+    return filters.Rules(min_views=args.min_views, min_support=args.min_support, weights=dict(args.weight))
+
+
+def arguments() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="scan-holds", description=__doc__.splitlines()[0])
     p.add_argument("pipeline", type=Path)
     p.add_argument("model", type=Path)
@@ -69,9 +94,17 @@ def main(argv=None):
     p.add_argument("--colour", action="store_true", help="also sharpen the outlines with the orthophoto's colour")
     p.add_argument("--min-views", type=int, default=0, metavar="N",
                    help="keep only holds that N different images (panel names) show; replaces the merge (off: 0)")
+    p.add_argument("--min-support", type=float, default=0.0, metavar="S",
+                   help="instead keep holds whose best confidences, summed over the images, reach S (off: 0)")
+    p.add_argument("--weight", type=weight, action="append", default=[], metavar="NAME=FACTOR",
+                   help="count the image NAME this much in that sum (default 1; repeatable)")
+    return p
+
+
+def main(argv=None):
+    p = arguments()
     args = p.parse_args(argv)
-    if args.min_views < 0:
-        p.error("--min-views must be 0 or more")
+    rules = rules_from(args, p)
     facet = facet_of(args.model, args.facet)
     e = facet["extentMm"]
     hm = heightmap.load(args.pipeline / "ortho" / f"height-{args.facet}.png", e["aMin"], e["bMax"])
@@ -80,7 +113,7 @@ def main(argv=None):
     dets = [Detection(**{k: r[k] for k in FIELDS if k in r}) for r in json.loads(args.detections.read_text())]
     dets = usable(dets, cameras)
     image = facet_image(args.pipeline / "ortho", args.facet, hm) if args.colour else None
-    kept = refine(hm, dets, cameras, facet, filters.Rules(min_views=args.min_views), image)
+    kept = refine(hm, dets, cameras, facet, rules, image)
     args.out.write_text(json.dumps({"version": 1, "facet": args.facet, "holds": [row(d) for d in kept]}))
     print(f"{len(dets)} detections -> {len(kept)} holds, {sum(d.outline is not None for d in kept)} with outline")
 
