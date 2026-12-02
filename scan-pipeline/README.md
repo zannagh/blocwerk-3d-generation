@@ -51,6 +51,22 @@ when the host alias is not `pc`.
 | `photos` | local | `--photos` only: per photo, SIFT retrieval against every n-th keyframe, matches to the best keyframes lifted to 3D on the mesh, PnP and a robust refinement of pose, focal length and k1/k2 (no markers). Photos are brought to the exposure of the one with most inliers (luma curve and colour gains). The surface is rendered from each photo's camera at its size and lens, raw and with photo colour, next to the photo. With `--ground-truth`, the photo's markers are checked against the scan's and the model's. |
 | `report` | local | `stats.json`, `renders/` (max 1600 px), and the web mesh of the main wall (`web/`). |
 
+## Cleaning hold detections with the 3D surface
+
+`scan-holds <out dir> <model.json> <detections.json> --facet <id> --out <file> [--colour]` takes the app detector's boxes for
+one facet and uses the height map to
+
+- place each perspective-panel box where its viewing ray meets the surface (a flat projection shifts a raised hold
+  differently in every panel, so its duplicates do not meet),
+- drop boxes over missing or far-off surface and boxes on flat wood (markers, knots, bolt holes),
+- turn a lone screw on an otherwise undetected hold into that hold, and drop screws inside a detected hold,
+- merge one hold's boxes across panels, and
+- give every remaining hold an outline in facet millimetres.
+
+`detections.json` is a list of `{"id", "a", "b", "half", "conf", "panel", "x", "y"}` (mm on the facet plane; `x`, `y` the
+box centre in the panel image, 0..1, and `panel` a name from `panels.json` for perspective panels). The output is
+`{"version": 1, "facet", "holds": [{"id", "a", "b", "half", "conf", "panel", "grown", "outlineMm"}]}`.
+
 ## Output format (stable)
 
 - `poses.json`: `{"schema": "blocwerk-poses/1", "scanId", "convention", "distortion": {"model": "radial", "k1", "k2"}, "stats", "frames": [{"frame", "t", "pose" (16, column-major camera-to-world, ARKit camera axes, ARKit world at LiDAR scale), "intrinsics": {"fx", "fy", "cx", "cy"}, "source": "sfm" | "interpolated"}]}`.
