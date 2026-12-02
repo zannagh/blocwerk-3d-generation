@@ -100,7 +100,11 @@ def run(package, out: Path, photo_paths: list[Path], wall_model: Path | None, gr
     for path in list_photos(photo_paths):
         photo = load_photo(path)
         start = time.time()
-        cam, stats = register(photo, views, depth.scene)
+        try:
+            cam, stats = register(photo, views, depth.scene)
+        except RuntimeError as error:  # an optional input: a photo that does not register is reported and skipped
+            doc["failed"] = {**doc.get("failed", {}), photo.name: str(error)}
+            continue
         stats["register_s"] = round(time.time() - start)
         stats["exif"] = photo.exposure
         model = ground_truth / "model.json" if ground_truth else wall_model
@@ -108,6 +112,9 @@ def run(package, out: Path, photo_paths: list[Path], wall_model: Path | None, gr
         cv2.imwrite(str(d / f"{photo.name}.jpg"), photo.image, [cv2.IMWRITE_JPEG_QUALITY, 95])
         doc["photos"][photo.name] = {"file": path.name, "camera": cam.to_json(), "stats": stats}
         photos.append((photo, cam, stats))
+    if not photos:
+        (d / "photos.json").write_text(json.dumps(doc, indent=1))
+        return {"registered": 0, "failed": doc.get("failed", {})}
     for name, h in harmonise_all(photos, depth.scene).items():
         doc["photos"][name]["harmonise"] = h
     layers = [PhotoLayer(cam, harmonised(photo.image, doc["photos"][photo.name]["harmonise"]), depth.scene)
@@ -118,7 +125,8 @@ def run(package, out: Path, photo_paths: list[Path], wall_model: Path | None, gr
         doc["photos"][photo.name]["stats"]["compare"] = compare(out, photo.name, cam, harmonised(photo.image, h),
                                                                 views, depth, caches, layers, label)
     (d / "photos.json").write_text(json.dumps(doc, indent=1))
-    return {name: {k: v for k, v in e["stats"].items() if k != "keyframes_used"} for name, e in doc["photos"].items()}
+    result = {name: {k: v for k, v in e["stats"].items() if k != "keyframes_used"} for name, e in doc["photos"].items()}
+    return {**result, "failed": doc.get("failed", {})} if "failed" in doc else result
 
 
 def write_compare(d: Path, name: str, und, render, coloured, new_render: bool, label: str):
