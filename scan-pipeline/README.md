@@ -16,7 +16,7 @@ Scan data, wall models and every image of the wall are private and never go into
 ```sh
 uv venv --python 3.12 venv
 VIRTUAL_ENV=venv uv pip install -e .
-venv/bin/scan-process <package-dir> --out <dir> [--gpu-pc] [--wall-model model.json] [--ground-truth <attic-model-dir>]
+venv/bin/scan-process <package-dir> --out <dir> [--gpu-pc] [--wall-model model.json] [--ground-truth <attic-model-dir>] [--photos <file or folder> ...]
 ```
 
 | Option | Meaning |
@@ -24,6 +24,7 @@ venv/bin/scan-process <package-dir> --out <dir> [--gpu-pc] [--wall-model model.j
 | `--gpu-pc` | Run COLMAP (SfM and patch-match MVS) on the GPU PC over `ssh pc`. Without it SfM runs on the local CPU (slow: about 3 s per keyframe for features) and the dense stage is skipped (patch match needs CUDA); the surface is then LiDAR only. |
 | `--wall-model` | The wall's geometry model (`model.json` from the web app). Its facets define the orthophotos. Without it there are no orthophotos. |
 | `--ground-truth` | Evaluation only: a marker-solved wall model directory (`model.json` with markers, `splat.json`, `files/*.spz`). Adds marker reprojection, revisit misregistration and surface/hold metrics to `stats.json`. Never used to compute poses, surface or orthophotos. |
+| `--photos` | Optional still photos of the wall (HEIC, JPEG, PNG; files or folders), e.g. wide-angle shots from where people stand. Registered into the scan, used as the colour and exposure reference of the panels, and each adds a level "photo view" panel. HEIC needs `pillow-heif` or macOS `sips`. |
 | `--from <stage>` / `--only <stage>` | Rerun from a stage / just one stage. Every finished stage leaves `<out>/.done/<stage>.json`; a plain rerun skips those. |
 | `--keep-remote` | Keep the job's files on the PC. |
 
@@ -46,7 +47,8 @@ when the host alias is not `pc`.
 | `surface` | local | LiDAR TSDF (1 cm) with the refined poses; MVS points (2.5 mm grid, outliers removed) plus LiDAR samples where MVS has nothing within 2 cm; screened Poisson; trimmed where it leaves the data. |
 | `eval-surface` | local | `--ground-truth` only: per facet completeness, median/p90 distance, hold cells reproduced against the splat; LiDAR-only vs combined. |
 | `ortho` | local | Facets from `--wall-model`, placed by ICP on the surface (no markers). Per facet at 0.5 mm/px: surface height per output pixel by ray casting, occlusion against each view's depth render, effective resolution per view (distance, incidence, motion blur, defocus), cell labels with smoothing, exposure gains, multi-band blending. The main facet is also rendered on the flat plane to measure seams before/after. |
-| `panels` | local | `--wall-model` only: three virtual phone photos of the textured surface (1x camera, 69 degree horizontal field of view, 4032x3024, no distortion, no roll, eye height 1.55 m): `panel-0-0` the whole wall from about 4.5 m, `panel--1-0` / `panel-1-0` the left and right ends from 3 m. Colours come from the keyframes, chosen and blended as for the orthophotos. |
+| `panels` | local | `--wall-model` only: three virtual phone photos of the textured surface (1x camera, 69 degree horizontal field of view, 4032x3024, no distortion, no roll, eye height 1.55 m): `panel-0-0` the whole wall from about 4.5 m, `panel--1-0` / `panel-1-0` the left and right ends from 3 m. Colours come from the keyframes, chosen and blended as for the orthophotos. After a `photos` stage the panels take colour from the photos (luma curve, colour gains, smooth exposure field; photo pixels where the keyframes are blown out or never saw the surface; `.keyframes.jpg` keeps the keyframe colours), and each photo adds a panel in the next column to the right (`panel-2-0`, `panel-3-0`, ...): a level camera at the photo's position and lens (`photoView: true` in `panels.json`). |
+| `photos` | local | `--photos` only: per photo, SIFT retrieval against every n-th keyframe, matches to the best keyframes lifted to 3D on the mesh, PnP and a robust refinement of pose, focal length and k1/k2 (no markers). Photos are brought to the exposure of the one with most inliers (luma curve and colour gains). The surface is rendered from each photo's camera at its size and lens, raw and with photo colour, next to the photo. With `--ground-truth`, the photo's markers are checked against the scan's and the model's. |
 | `report` | local | `stats.json`, `renders/` (max 1600 px), and the web mesh of the main wall (`web/`). |
 
 ## Output format (stable)
@@ -56,5 +58,6 @@ when the host alias is not `pc`.
 - `ortho/facet-<id>.jpg`: facet orthophoto; pixel (x, y) is facet coordinate a = a0 + (x + 0.5) g, b = b1 - (y + 0.5) g; `ortho/facets-world.json`: the model-to-world transform used.
 - `ortho/height-<id>.png` + `ortho/height.json`: surface height over the facet plane per orthophoto pixel (16-bit, `(h_mm + 50) * 10`, 0 = no data; positive is out of the wall).
 - `panels/panel-<col>-<row>.jpg` + `.facet.png` (model facet index per pixel, 255 = none) and `panels/panels.json`: `{"version": 1, "frame", "panels": {"panel-<col>-<row>": {"col", "row", "width", "height", "params": [f, cx, cy, 0, 0], "R" (9, row-major), "t" (3)}}}` with `x_cam = R X + t`, X in wall-model millimetres, OpenCV camera axes.
+- `photos/photos.json`: per photo the camera in the scan world (`R`, `t` with `x_cam = R X + t` in metres, OpenCV axes; `f`, `cx`, `cy`, `k1`, `k2`, size), registration and marker stats, and the exposure harmonisation; `photos/<name>-compare*.jpg`: photo next to the render from its camera.
 - `web/mesh.gltf.json` + `web/mesh-texture.jpg`: the main wall as a web mesh (500k triangles, ~15 MB, buffer embedded as base64; loads with three.js r128 GLTFLoader), textured with the height-aware orthophoto; facet frame (metres, x along, y up the facet, z out).
 - `stats.json`: `{"scanId", "stages": {<stage>: {"seconds", "host", "stats"}}, "runtime_s", "hosts"}`.
