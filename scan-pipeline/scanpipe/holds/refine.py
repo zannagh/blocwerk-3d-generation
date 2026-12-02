@@ -67,7 +67,11 @@ def main(argv=None):
     p.add_argument("--facet", required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--colour", action="store_true", help="also sharpen the outlines with the orthophoto's colour")
+    p.add_argument("--min-views", type=int, default=0, metavar="N",
+                   help="keep only holds that N different images (panel names) show; replaces the merge (off: 0)")
     args = p.parse_args(argv)
+    if args.min_views < 0:
+        p.error("--min-views must be 0 or more")
     facet = facet_of(args.model, args.facet)
     e = facet["extentMm"]
     hm = heightmap.load(args.pipeline / "ortho" / f"height-{args.facet}.png", e["aMin"], e["bMax"])
@@ -76,7 +80,7 @@ def main(argv=None):
     dets = [Detection(**{k: r[k] for k in FIELDS if k in r}) for r in json.loads(args.detections.read_text())]
     dets = usable(dets, cameras)
     image = facet_image(args.pipeline / "ortho", args.facet, hm) if args.colour else None
-    kept = refine(hm, dets, cameras, facet, image=image)
+    kept = refine(hm, dets, cameras, facet, filters.Rules(min_views=args.min_views), image)
     args.out.write_text(json.dumps({"version": 1, "facet": args.facet, "holds": [row(d) for d in kept]}))
     print(f"{len(dets)} detections -> {len(kept)} holds, {sum(d.outline is not None for d in kept)} with outline")
 
