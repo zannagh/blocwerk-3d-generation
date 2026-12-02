@@ -1,6 +1,6 @@
 """Which detections stay, and what happens to small ones."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
@@ -25,6 +25,8 @@ class Rules:
     outline_min_mm2: float = 150.0
     merge_share: float = 0.9  # detections of different panels this close (share of the larger half-size) are one hold
     min_views: int = 0  # over 0: keep a hold only when this many images show it (replaces the merge; see votes.py)
+    min_support: float = 0.0  # over 0: instead, keep a hold when its confidences, summed over images, reach this
+    weights: dict = field(default_factory=dict)  # image name -> factor on its confidences in that sum (default 1)
     vote_share: float = 0.8  # as merge_share, for the votes
     vote_size_ratio: float = 0.35  # smaller over larger half-size, at least this to be the same hold
 
@@ -105,8 +107,10 @@ def apply(hm, dets, rules: Rules):
     for d in dets:
         d.evidence = measure(hm, d)
     kept = [d for d in dets if on_wall(d, rules) and raised(d, rules)]
-    if rules.min_views <= 0:
+    if rules.min_views <= 0 and rules.min_support <= 0:
         return merge(keep_or_grow(hm, kept, rules), rules)
     grown = [g for panel in sorted({d.panel for d in kept})
              for g in keep_or_grow(hm, [d for d in kept if d.panel == panel], rules)]  # each image on its own
+    if rules.min_support > 0:
+        return votes.supported(grown, rules)
     return votes.agreed(grown, rules, rules.min_views)
