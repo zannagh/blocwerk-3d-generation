@@ -1,0 +1,85 @@
+"""scan-holds <pipeline out dir> <model.json> <detections.json> --facet <id> --out <file> [--colour]
+
+Reads the app detector's boxes for one facet (a list of {"id", "a", "b", "half", "conf", "panel", "x", "y"}; a, b, half
+in mm on the facet plane; panel a name from panels.json, or anything else for an orthophoto box), drops what the 3D
+surface rules out, merges duplicates across panels and writes each remaining hold with its outline (facet mm).
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import cv2
+
+from . import filters, heightmap
+from .detection import Detection
+from .locate import lift
+from .outlines import add_outlines
+
+FIELDS = ("id", "a", "b", "half", "conf", "panel", "x", "y")
+
+
+def refine(hm, dets, cameras=None, facet=None, rules=None, image=None):
+    """cameras: panels.json's `panels` by name; only detections whose panel is in it are lifted."""
+    rules, cameras = rules or filters.Rules(), cameras or {}
+    placed = [lift(hm, d, cameras[d.panel], facet) if d.panel in cameras else d for d in dets]
+    return add_outlines(hm, filters.apply(hm, placed, rules), rules.outline_min_mm2, image)
+
+
+def facet_of(model_json: Path, fid: str) -> dict:
+    doc = json.loads(Path(model_json).read_text())
+    doc = json.loads(doc["Json"]) if "Json" in doc else doc
+    facets = [f for s in doc["segments"] for f in s["facets"]]
+    found = next((f for f in facets if str(f["id"]) == fid), None)
+    if found is None:
+        raise SystemExit(f"scan-holds: no facet {fid!r} in {model_json}; it has {', '.join(str(f['id']) for f in facets)}")
+    return found
+
+
+def usable(dets: list[Detection], cameras: dict) -> list[Detection]:
+    """Drops (with a warning) detections of a perspective panel that lack the box centre x and y."""
+    kept = []
+    for d in dets:
+        if d.panel in cameras and (d.x is None or d.y is None):
+            print(f"scan-holds: skipping {d.id}: panel {d.panel} is a perspective view but the detection has no x/y",
+                  file=sys.stderr)
+        else:
+            kept.append(d)
+    return kept
+
+
+def facet_image(ortho: Path, fid: str, hm):
+    img = cv2.imread(str(ortho / f"facet-{fid}.jpg"))
+    return None if img is None else cv2.resize(img, hm.height.shape[::-1], interpolation=cv2.INTER_AREA)
+
+
+def row(d: Detection) -> dict:
+    return {"id": d.id, "a": round(d.a, 1), "b": round(d.b, 1), "half": round(d.half, 1), "conf": round(d.conf, 3),
+            "panel": d.panel, "grown": d.grown, "outlineMm": d.outline}
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="scan-holds", description=__doc__.splitlines()[0])
+    p.add_argument("pipeline", type=Path)
+    p.add_argument("model", type=Path)
+    p.add_argument("detections", type=Path)
+    p.add_argument("--facet", required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--colour", action="store_true", help="also sharpen the outlines with the orthophoto's colour")
+    args = p.parse_args(argv)
+    facet = facet_of(args.model, args.facet)
+    e = facet["extentMm"]
+    hm = heightmap.load(args.pipeline / "ortho" / f"height-{args.facet}.png", e["aMin"], e["bMax"])
+    panels = args.pipeline / "panels" / "panels.json"
+    cameras = json.loads(panels.read_text())["panels"] if panels.exists() else {}
+    dets = [Detection(**{k: r[k] for k in FIELDS if k in r}) for r in json.loads(args.detections.read_text())]
+    dets = usable(dets, cameras)
+    image = facet_image(args.pipeline / "ortho", args.facet, hm) if args.colour else None
+    kept = refine(hm, dets, cameras, facet, image=image)
+    args.out.write_text(json.dumps({"version": 1, "facet": args.facet, "holds": [row(d) for d in kept]}))
+    print(f"{len(dets)} detections -> {len(kept)} holds, {sum(d.outline is not None for d in kept)} with outline")
+
+
+if __name__ == "__main__":
+    main()

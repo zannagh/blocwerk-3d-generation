@@ -15,6 +15,7 @@ dependencies = [
 
 [project.scripts]
 scan-process = "scanpipe.cli:main"
+scan-holds = "scanpipe.holds.refine:main"
 
 [build-system]
 requires = ["setuptools>=68"]
