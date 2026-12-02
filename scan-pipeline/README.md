@@ -70,6 +70,10 @@ box centre in the panel image, 0..1, and `panel` a name from `panels.json` for p
 `--min-views N` keeps a hold only when N different images show it (`panel` names the image). It replaces the merge.
 Give each image its own panel name, for example the wall image at two sizes plus the perspective panels. Off by default.
 
+`--min-support S` is the finer version: it adds up each group's best confidence per image and keeps the hold when the
+sum reaches S (two sure images, or three unsure ones). `--weight NAME=FACTOR` counts one image more or less, for example
+a vote taken from many video frames. Use one of `--min-views` and `--min-support`.
+
 ## Output format (stable)
 
 - `poses.json`: `{"schema": "blocwerk-poses/1", "scanId", "convention", "distortion": {"model": "radial", "k1", "k2"}, "stats", "frames": [{"frame", "t", "pose" (16, column-major camera-to-world, ARKit camera axes, ARKit world at LiDAR scale), "intrinsics": {"fx", "fy", "cx", "cy"}, "source": "sfm" | "interpolated"}]}`.

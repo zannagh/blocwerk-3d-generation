@@ -24,3 +24,16 @@ def groups(dets, rules) -> list[list]:
 def agreed(dets, rules, min_views: int) -> list:
     """The most confident detection of each group found in at least `min_views` different images (`panel`)."""
     return [g[0] for g in groups(dets, rules) if len({d.panel for d in g}) >= min_views]
+
+
+def support(group, weights: dict) -> float:
+    """The group's best confidence in each image, times that image's weight (1 unless given), added up."""
+    best: dict = {}
+    for d in group:
+        best[d.panel] = max(best.get(d.panel, 0.0), d.conf)
+    return sum(weights.get(panel, 1.0) * conf for panel, conf in best.items())
+
+
+def supported(dets, rules) -> list:
+    """The most confident detection of each group whose support reaches `rules.min_support`."""
+    return [g[0] for g in groups(dets, rules) if support(g, rules.weights) >= rules.min_support]
