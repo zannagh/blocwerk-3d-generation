@@ -19,6 +19,8 @@ import trimesh
 from .geometry import FLIP
 from .package import ScanPackage
 
+END_WALL_REACH = 0.45  # m further along the wall's long axis: end walls have few MVS points
+
 
 def lidar_tsdf(package: ScanPackage, c2w: np.ndarray, voxel=0.01, max_depth=3.5, step=1) -> o3d.geometry.TriangleMesh:
     grid = o3d.t.geometry.VoxelBlockGrid(("tsdf", "weight"), (o3d.core.float32, o3d.core.float32), ((1), (1)),
@@ -64,12 +66,31 @@ def lidar_fill(lidar: o3d.geometry.TriangleMesh, mvs: o3d.geometry.PointCloud, f
     return fill
 
 
-def crop_to_mvs(mvs: o3d.geometry.PointCloud, fill: o3d.geometry.PointCloud, margin=0.3):
+def wall_frame(points: np.ndarray) -> np.ndarray:
+    """Rows: long in-plane axis, short in-plane axis, wall normal (plane fit: smallest-variance direction)."""
+    centred = points - points.mean(0)
+    _, vecs = np.linalg.eigh(np.cov(centred.T))
+    return vecs[:, ::-1].T
+
+
+def crop_box(mvs_points: np.ndarray, margin=0.3, reach=0.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The MVS 1-99 % box in the wall's own frame (see `wall_frame`) plus `margin` on every side, and
+    `reach` more along the wall's long in-plane axis only. Plain end walls give few MVS points, so they
+    can lie beyond the MVS box edge; the depth and the short in-plane axis (floor, ceiling) never grow.
+    Returns (lo, hi, frame) with lo/hi in frame coordinates."""
+    frame = wall_frame(mvs_points)
+    local = (mvs_points - mvs_points.mean(0)) @ frame.T
+    lo, hi = np.percentile(local, 1, axis=0), np.percentile(local, 99, axis=0)
+    pad = np.array([margin + reach, margin, margin])
+    return lo - pad, hi + pad, frame
+
+
+def crop_to_mvs(mvs: o3d.geometry.PointCloud, fill: o3d.geometry.PointCloud, margin=0.3, reach=0.0):
     """LiDAR fill only inside the MVS region (the wall), so Poisson's box and cell size stay small."""
-    pts = np.asarray(mvs.points)
-    lo, hi = np.percentile(pts, 1, axis=0) - margin, np.percentile(pts, 99, axis=0) + margin
-    f = np.asarray(fill.points)
-    keep = np.nonzero(((f >= lo) & (f <= hi)).all(1))[0]
+    mp = np.asarray(mvs.points)
+    lo, hi, frame = crop_box(mp, margin, reach)
+    local = (np.asarray(fill.points) - mp.mean(0)) @ frame.T
+    keep = np.nonzero(((local >= lo) & (local <= hi)).all(1))[0]
     return fill.select_by_index(keep)
 
 
@@ -161,7 +182,7 @@ def run(package: ScanPackage, out: Path, depth_step: int = 1) -> dict:
     cell_mm = None
     if len(mvs.points):
         orient_to_cameras(mvs, centres)
-        fill = crop_to_mvs(mvs, fill)
+        fill = crop_to_mvs(mvs, fill, reach=END_WALL_REACH)
         extent = float(np.ptp(np.asarray((mvs + fill).points), axis=0).max())
         cell_mm = round(extent / 2 ** 11 * 1000, 2)
         mesh = combine(mvs, fill, d)

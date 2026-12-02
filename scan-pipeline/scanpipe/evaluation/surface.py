@@ -2,7 +2,7 @@
 
 The model is placed with the marker evaluation's similarity model-to-world (from eval-poses; the
 LiDAR scale and the model's scale differ by ~1%, which is not surface error), refined by ICP. Per facet: completeness (model grid points with surface within 3 cm, visible
-part only), signed distance of surface points over the facet (median |d|, p90 |d|), and the hold
+part only: the panel outline for side walls, see outline.py), signed distance of surface points over the facet (median |d|, p90 |d|), and the hold
 metrics against the splat. Run for the LiDAR-only TSDF and for the combined MVS+LiDAR mesh.
 """
 
@@ -15,33 +15,27 @@ from scipy.spatial import cKDTree
 
 from .. import facets as facet_model
 from .holds import hold_metrics, splat_points
+from .outline import region_of
 
 
-def visible_region(f, points: np.ndarray, overhang) -> np.ndarray:
-    """Side walls close the overhang profile: only their part in front of the overhang is surface."""
-    if f.fid in ("0", "2", "4"):
-        return np.ones(len(points), bool)
-    return (points - overhang.origin) @ overhang.n > 0.03
-
-
-def geometry_metrics(f, local: np.ndarray, tree: cKDTree, M: np.ndarray, overhang) -> dict:
+def geometry_metrics(f, local: np.ndarray, tree: cKDTree, M: np.ndarray, visible) -> dict:
     A, B = np.meshgrid(np.arange(f.a0, f.a1, 0.03), np.arange(f.b0, f.b1, 0.03))
     grid = f.point(A.ravel(), B.ravel())
-    vis = visible_region(f, grid, overhang)
+    vis = visible(grid)
     near = tree.query(grid[vis] @ M[:3, :3].T + M[:3, 3], distance_upper_bound=0.03)[0] < 0.03
     a, b, n = f.to_abn(local)
-    over = (a > f.a0) & (a < f.a1) & (b > f.b0) & (b < f.b1) & (np.abs(n) < 0.10) & visible_region(f, local, overhang)
+    over = (a > f.a0) & (a < f.a1) & (b > f.b0) & (b < f.b1) & (np.abs(n) < 0.10) & visible(local)
     d = np.abs(n[over])
     return {"complete_share": round(float(near.mean()), 3) if len(near) else None,
             "median_abs_cm": round(float(np.median(d) * 100), 2) if len(d) else None,
             "p90_abs_cm": round(float(np.percentile(d, 90) * 100), 2) if len(d) else None}
 
 
-def splat_distance(f, local: np.ndarray, splat_tree: cKDTree, overhang) -> dict:
+def splat_distance(f, local: np.ndarray, splat_tree: cKDTree, visible) -> dict:
     """Distance from surface points over the facet to the nearest splat centre (model metres): the
     surface error including holds (the splat is noisy, ~0.5 cm)."""
     a, b, n = f.to_abn(local)
-    over = (a > f.a0) & (a < f.a1) & (b > f.b0) & (b < f.b1) & (n > -0.10) & (n < 0.40) & visible_region(f, local, overhang)
+    over = (a > f.a0) & (a < f.a1) & (b > f.b0) & (b < f.b1) & (n > -0.10) & (n < 0.40) & visible(local)
     if not over.any():
         return {"to_splat_median_cm": None, "to_splat_p90_cm": None}
     d = splat_tree.query(local[over][::4], distance_upper_bound=0.2)[0]
@@ -49,7 +43,7 @@ def splat_distance(f, local: np.ndarray, splat_tree: cKDTree, overhang) -> dict:
     return {"to_splat_median_cm": round(float(np.median(d) * 100), 2), "to_splat_p90_cm": round(float(np.percentile(d, 90) * 100), 2)}
 
 
-def evaluate_mesh(path: Path, facets, M: np.ndarray, splat) -> dict:
+def evaluate_mesh(path: Path, facets, M: np.ndarray, splat, masks: dict | None = None) -> dict:
     mesh = o3d.io.read_triangle_mesh(str(path))
     pts = np.asarray(mesh.sample_points_uniformly(int(mesh.get_surface_area() / 0.004 ** 2)).points)
     scale = np.cbrt(np.linalg.det(M[:3, :3]))
@@ -59,9 +53,9 @@ def evaluate_mesh(path: Path, facets, M: np.ndarray, splat) -> dict:
     splat_tree = cKDTree(splat)
     rows = {}
     for f in facets:
-        vis = lambda p, f=f: visible_region(f, p, overhang)  # noqa: E731
-        rows[f.fid] = {"name": f.name, **geometry_metrics(f, local, tree, M, overhang),
-                       **splat_distance(f, local, splat_tree, overhang), **hold_metrics(f, local, splat, vis)}
+        vis = region_of(f, splat, overhang, masks)
+        rows[f.fid] = {"name": f.name, **geometry_metrics(f, local, tree, M, vis),
+                       **splat_distance(f, local, splat_tree, vis), **hold_metrics(f, local, splat, vis)}
     return rows
 
 
@@ -85,8 +79,9 @@ def run(ctx) -> dict:
     lidar, combined = ctx.out / "surface" / "lidar.ply", ctx.out / "surface" / "mesh.ply"
     M = refine(M, facets, lidar)
     splat = splat_points(ctx.ground_truth)
-    result = {"lidar_only": evaluate_mesh(lidar, facets, M, splat),
-              "mvs_plus_lidar": evaluate_mesh(combined, facets, M, splat)}
+    masks: dict = {}
+    result = {"lidar_only": evaluate_mesh(lidar, facets, M, splat, masks),
+              "mvs_plus_lidar": evaluate_mesh(combined, facets, M, splat, masks)}
     with open(ctx.out / "eval" / "eval-surface.json", "w") as handle:
         json.dump(result, handle, indent=1)
     return result
