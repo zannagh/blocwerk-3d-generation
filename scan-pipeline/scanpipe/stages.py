@@ -4,7 +4,7 @@ import socket
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import align, dense, keyframes, ortho, panels, report, sfm, surface
+from . import align, dense, keyframes, ortho, panels, photos, photos_io, report, sfm, surface
 from .package import ScanPackage
 from .runner import LocalRunner, PcRunner
 
@@ -20,6 +20,7 @@ class Context:
     ground_truth: Path | None = None
     keep_remote: bool = False
     remote_peaks: dict | None = None
+    photos: list[Path] | None = None
 
     def dir(self, name: str) -> Path:
         d = self.out / name
@@ -39,9 +40,16 @@ class Context:
         return self.ground_truth / "model.json" if self.ground_truth else None
 
 
-def stage(name: str, applies=lambda ctx: True):
+def photo_inputs(ctx: Context):
+    """The photo files a run was given (None without --photos); a changed set reruns the stages that use them."""
+    return photos_io.photo_inputs(ctx.photos) if ctx.photos else None
+
+
+def stage(name: str, applies=lambda ctx: True, inputs=lambda ctx: None):
+    """`inputs(ctx)` is stored in the stage's .done marker; a rerun skips the stage only if it is unchanged."""
     def wrap(fn):
         fn.applies = applies
+        fn.inputs = inputs
         STAGES[name] = fn
         return fn
     return wrap
@@ -99,9 +107,14 @@ def run_ortho(ctx: Context) -> dict:
     return ortho.run(ctx.package, ctx.out, ctx.wall_model)
 
 
-@stage("panels", applies=lambda ctx: ctx.wall_model is not None)
+@stage("photos", applies=lambda ctx: bool(ctx.photos), inputs=photo_inputs)
+def run_photos(ctx: Context) -> dict:
+    return photos.run(ctx.package, ctx.out, ctx.photos, ctx.ground_truth)
+
+
+@stage("panels", applies=lambda ctx: ctx.wall_model is not None, inputs=photo_inputs)
 def run_panels(ctx: Context) -> dict:
-    return panels.run(ctx.package, ctx.out, ctx.wall_model)
+    return panels.run(ctx.package, ctx.out, ctx.wall_model, use_photos=bool(ctx.photos))
 
 
 @stage("report")
