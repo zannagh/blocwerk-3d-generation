@@ -4,8 +4,9 @@ The wall model (model.json) has the 3D corners of every marker. Markers are dete
 keyframes; the model is placed in the pose set's world by triangulating the detected corners
 with the poses and fitting one rigid transform (and, for reference, one similarity) to the model
 corners. Then every detected corner is compared with the projected model corner.
-Reported: per-frame median corner error (px), median and p90 over frames, and the 3D residual of
-the triangulated corners (mm).
+Markers whose triangulated corners lie more than MAX_CONFLICT_M from the robust placement (an id seen
+in two places) are left out and listed. Reported: per-frame median corner error (px), median and p90
+over frames, and the 3D residual of the triangulated corners (mm).
 """
 
 import json
@@ -79,22 +80,52 @@ def corner_tracks(dets, markers, frames, Ks, poses):
     return tracks
 
 
-def evaluate(dets, markers, frames, Ks, poses, similarity: bool) -> dict:
+MAX_CONFLICT_M = 0.15
+
+
+def conflicting_markers(keys, tri, model, s, R, t) -> list[int]:
+    """Markers whose triangulated corners lie far from the placed model: a second physical marker with the same
+    id (or a misread id) mixes detections of two places. Their observations would drag the placement away."""
+    res = np.linalg.norm(model @ R.T * s + t - tri, axis=1)
+    ids = np.array([m for m, _ in keys])
+    return sorted(int(m) for m in np.unique(ids) if np.mean(res[ids == m]) > MAX_CONFLICT_M)
+
+
+def placement(dets, markers, frames, Ks, poses):
+    """Robust rigid placement of the model from triangulated corners, with id conflicts left out."""
     tracks = corner_tracks(dets, markers, frames, Ks, poses)
     keys = [k for k, obs in tracks.items() if len(obs) >= 3]
     if len(keys) < 4:
-        return {"frames_with_markers": 0, "note": "too few markers seen to evaluate"}
+        return None
     tri = np.array([triangulate(tracks[k]) for k in keys])
     model = np.array([markers[m][c] for m, c in keys])
-    s, R, t, res = robust_similarity(model, tri, scale=False)
-    obs = observations(dets, markers, frames, Ks, poses)
-    s, R, t = refine_placement(obs, s, R, t, False)
-    err = reprojection(obs, s, R, t)
+    s, R, t, _ = robust_similarity(model, tri, scale=False)
+    conflicts = conflicting_markers(keys, tri, model, s, R, t)
+    if conflicts:
+        keep = np.array([m not in conflicts for m, _ in keys])
+        keys, tri, model = [k for k, x in zip(keys, keep) if x], tri[keep], model[keep]
+        s, R, t, _ = robust_similarity(model, tri, scale=False)
+    return s, R, t, tri, model, conflicts
+
+
+def refined(obs, s, R, t, similarity, err):
+    """The reprojection refinement, kept only when it lowers the median error."""
+    s2, R2, t2 = refine_placement(obs, s, R, t, similarity)
+    err2 = reprojection(obs, s2, R2, t2)
+    if np.nanmedian(err2) <= np.nanmedian(err):
+        return s2, R2, t2, err2
+    return s, R, t, err
+
+
+def evaluate(dets, markers, frames, Ks, poses, similarity: bool) -> dict:
+    placed = placement(dets, markers, frames, Ks, poses)
+    if placed is None:
+        return {"frames_with_markers": 0, "note": "too few markers seen to evaluate"}
+    s, R, t, tri, model, conflicts = placed
+    obs = observations(dets, {m: c for m, c in markers.items() if m not in conflicts}, frames, Ks, poses)
+    s, R, t, err = refined(obs, s, R, t, False, reprojection(obs, s, R, t))
     if similarity:  # start from the rigid solution: triangulated outliers can mislead a free-scale start
-        s2, R2, t2 = refine_placement(obs, s, R, t, True)
-        err2 = reprojection(obs, s2, R2, t2)
-        if np.nanmedian(err2) <= np.nanmedian(err):
-            s, R, t, err = s2, R2, t2, err2
+        s, R, t, err = refined(obs, s, R, t, True, err)
     ok = np.isfinite(err)
     per_frame = np.array([np.median(err[ok & (obs["frame"] == f)]) for f in np.unique(obs["frame"][ok])])
     tri_res = np.linalg.norm(model @ R.T * s + t - tri, axis=1)
@@ -102,7 +133,8 @@ def evaluate(dets, markers, frames, Ks, poses, similarity: bool) -> dict:
             "frame_median_px_p50_p90": np.percentile(per_frame, [50, 90]).round(1).tolist(),
             "corner_px_p50_p90": np.percentile(err[ok], [50, 90]).round(1).tolist(),
             "triangulated_corner_mm_p50_p90": (np.percentile(tri_res, [50, 90]) * 1000).round(1).tolist(),
-            "model_scale": round(float(s), 4), "model_to_world": similarity_matrix(s, R, t).tolist()}
+            "model_scale": round(float(s), 4), "conflicting_markers": conflicts,
+            "model_to_world": similarity_matrix(s, R, t).tolist()}
 
 
 def observations(dets, markers, frames, Ks, poses) -> dict:
