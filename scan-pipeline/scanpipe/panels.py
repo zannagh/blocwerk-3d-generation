@@ -26,7 +26,6 @@ from .ortho_views import DepthRenders, ImageCache, load_views
 
 W, H, HFOV = 4032, 3024, 69.0
 EYE, NEAR, WIDE, MAX_PITCH = 1.55, 3.0, 4.5, 10.0
-PHOTO_COL = 10  # photo-view panels: col 10, 11, ... (row 0)
 UP = np.array([0.0, 1.0, 0.0])
 
 
@@ -175,7 +174,8 @@ def write_panel(ps: PanelScene, name: str, col: int, row: int, grid: CameraGrid,
 
 def run(package, out: Path, wall_model: Path, size=(W, H)) -> dict:
     """Writes the standpoint panels and, when the photos stage registered photos, one level panel at
-    each photo's camera ("photo view", col PHOTO_COL + i, the photo's lens and size)."""
+    each photo's camera ("photo view", the photo's lens and size) in the next columns to the right of the end
+    panel (the app steps between panels at adjacent columns only)."""
     from .photos import load_registered
     from .photos_render import photo_grid
     w, h = size
@@ -197,11 +197,12 @@ def run(package, out: Path, wall_model: Path, size=(W, H)) -> dict:
         stats[f"panel-{col}-{row}"] = {"distance_m": round(dist, 2), "pitch_deg": round(pitch, 1),
                                        "eye_height_m": round(float(C[1] - floor_y), 2),
                                        **write_panel(ps, f"panel-{col}-{row}", col, row, grid, doc)}
+    first = max(col for col, _ in stands) + 1
     for i, layer in enumerate(ps.layers):
         grid = photo_grid(layer.cam, depth.scene, scale=w / layer.cam.width, level=True)
-        name = f"panel-{PHOTO_COL + i}-0"
+        name = f"panel-{first + i}-0"
         stats[name] = {"photo_view": True, "eye_height_m": round(float(grid.C[1] - floor_y), 2),
-                       **write_panel(ps, name, PHOTO_COL + i, 0, grid, doc)}
+                       **write_panel(ps, name, first + i, 0, grid, doc)}
         doc["panels"][name]["photoView"] = True
     (out / "panels" / "panels.json").write_text(json.dumps(doc, indent=1))
     return stats
