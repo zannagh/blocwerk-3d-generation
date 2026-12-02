@@ -5,6 +5,7 @@ import numpy as np
 from scipy import ndimage
 
 from .evidence import distance, window
+from .heightmap import smooth_relief
 
 SEED, REACH = 0.35, 1.35  # shares of the detection's half-size: start area, furthest growth
 FLOOR_MM, FLOOR_SHARE = 4.0, 0.2  # wall ends and hold starts at this relief, or this share of the hold's own
@@ -30,7 +31,7 @@ def seeds(hm, relief, dets):
 
 
 def label_holds(hm, dets) -> np.ndarray:
-    relief = np.nan_to_num(ndimage.median_filter(hm.relief, 3), nan=0.0).astype(np.float32)
+    relief = smooth_relief(hm)
     markers, allowed = seeds(hm, relief, dets)
     smooth = cv2.GaussianBlur(relief, (0, 0), 1)
     slope = np.hypot(cv2.Sobel(smooth, cv2.CV_32F, 1, 0), cv2.Sobel(smooth, cv2.CV_32F, 0, 1))

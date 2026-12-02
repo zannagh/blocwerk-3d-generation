@@ -9,14 +9,13 @@ from .heightmap import FOREIGN_MM
 
 @dataclass
 class Evidence:
-    """Shares of the detection's circle on foreign or unseen surface; rise over the base; step over the rim.
+    """Shares of the detection's circle on foreign or unseen surface; rise over the base in mm.
 
-    rise and step are mm, None when too little surface was seen."""
+    rise is None when too little surface was seen to tell."""
 
     foreign: float
     missing: float
     rise: float | None
-    step: float | None
 
 
 def window(shape, x, y, r):
@@ -35,7 +34,7 @@ def measure(hm, det) -> Evidence:
     r = max(det.half / hm.cell, 2.0)
     win = window(hm.height.shape, x, y, int(r * 2 + 12))
     if win is None:
-        return Evidence(0.0, 1.0, None, None)
+        return Evidence(0.0, 1.0, None)
     d = distance(win, x, y)
     height, relief = hm.height[win], hm.relief[win]
     inside, seen = d <= r, np.isfinite(height)
@@ -44,7 +43,4 @@ def measure(hm, det) -> Evidence:
     missing = float(1 - (inside & seen).sum() / max(np.pi * r * r * 0.95, count))
     on = relief[inside & np.isfinite(relief)]
     rise = float(np.percentile(on, 80)) if on.size > 5 else None
-    rim = height[(d > r * 1.1 + 2) & (d < r * 1.1 + 10) & seen]
-    core = height[(d < r * 0.8) & seen]
-    step = float(np.percentile(core, 70) - np.percentile(rim, 25)) if core.size > 2 and rim.size > 8 else None
-    return Evidence(foreign, missing, rise, step)
+    return Evidence(foreign, missing, rise)

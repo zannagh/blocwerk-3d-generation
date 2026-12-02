@@ -4,9 +4,9 @@ from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
-from scipy import ndimage
 
 from .evidence import measure
+from .heightmap import smooth_relief
 
 
 @dataclass
@@ -33,17 +33,18 @@ def on_wall(d, rules: Rules) -> bool:
 
 
 def raised(d, rules: Rules) -> bool:
-    return d.evidence.rise is None or d.evidence.rise >= rules.flat_mm
+    """Too little surface to measure a rise (None) does not pass: it is not evidence of a hold."""
+    return d.evidence.rise is not None and d.evidence.rise >= rules.flat_mm
 
 
 def bump_labels(hm, rules: Rules) -> np.ndarray:
-    relief = np.nan_to_num(ndimage.median_filter(hm.relief, 3), nan=0.0)
+    relief = smooth_relief(hm)
     mask = cv2.morphologyEx((relief > rules.bump_mm).astype(np.uint8), cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
     return cv2.connectedComponents(mask)[1]
 
 
 def bump_around(hm, labels, d, big, label):
-    """Facet coordinates of the bump near a small detection that no bigger detection covers."""
+    """Facet coordinates of the bump near a small detection that no bigger detection (of any panel) covers."""
     x, y = (int(v) for v in hm.xy(d.a, d.b))
     x0, y0 = max(0, x - 60), max(0, y - 60)
     rows, cols = np.nonzero(labels[y0:y + 61, x0:x + 61] == label)
@@ -73,12 +74,13 @@ def grow(hm, d, big, labels, rules: Rules):
 
 
 def keep_or_grow(hm, dets, rules: Rules):
-    """Big detections stay; small ones grow to their bump (once per bump and panel) or go."""
+    """Big detections stay; small ones grow to their bump (once per bump and panel) or go. A bump that a big
+    detection of any panel covers is that hold: a screw seen elsewhere than the hold's own panel does not grow."""
     big = [d for d in dets if d.half >= rules.small_mm]
     labels = bump_labels(hm, rules)
     out, used = list(big), set()
     for d in sorted((d for d in dets if d.half < rules.small_mm), key=lambda d: -d.conf):
-        grown = grow(hm, d, [g for g in big if g.panel == d.panel], labels, rules)
+        grown = grow(hm, d, big, labels, rules)
         if grown and (grown[0], d.panel) not in used:
             used.add((grown[0], d.panel))
             out.append(grown[1])

@@ -7,6 +7,7 @@ surface rules out, merges duplicates across panels and writes each remaining hol
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import cv2
@@ -29,7 +30,23 @@ def refine(hm, dets, cameras=None, facet=None, rules=None, image=None):
 def facet_of(model_json: Path, fid: str) -> dict:
     doc = json.loads(Path(model_json).read_text())
     doc = json.loads(doc["Json"]) if "Json" in doc else doc
-    return next(f for s in doc["segments"] for f in s["facets"] if str(f["id"]) == fid)
+    facets = [f for s in doc["segments"] for f in s["facets"]]
+    found = next((f for f in facets if str(f["id"]) == fid), None)
+    if found is None:
+        raise SystemExit(f"scan-holds: no facet {fid!r} in {model_json}; it has {', '.join(str(f['id']) for f in facets)}")
+    return found
+
+
+def usable(dets: list[Detection], cameras: dict) -> list[Detection]:
+    """Drops (with a warning) detections of a perspective panel that lack the box centre x and y."""
+    kept = []
+    for d in dets:
+        if d.panel in cameras and (d.x is None or d.y is None):
+            print(f"scan-holds: skipping {d.id}: panel {d.panel} is a perspective view but the detection has no x/y",
+                  file=sys.stderr)
+        else:
+            kept.append(d)
+    return kept
 
 
 def facet_image(ortho: Path, fid: str, hm):
@@ -57,6 +74,7 @@ def main(argv=None):
     panels = args.pipeline / "panels" / "panels.json"
     cameras = json.loads(panels.read_text())["panels"] if panels.exists() else {}
     dets = [Detection(**{k: r[k] for k in FIELDS if k in r}) for r in json.loads(args.detections.read_text())]
+    dets = usable(dets, cameras)
     image = facet_image(args.pipeline / "ortho", args.facet, hm) if args.colour else None
     kept = refine(hm, dets, cameras, facet, image=image)
     args.out.write_text(json.dumps({"version": 1, "facet": args.facet, "holds": [row(d) for d in kept]}))

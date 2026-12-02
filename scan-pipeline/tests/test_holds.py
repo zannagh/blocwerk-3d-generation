@@ -7,9 +7,9 @@ import pytest
 from scanpipe.holds import filters, heightmap
 from scanpipe.holds.detection import Detection
 from scanpipe.holds.evidence import measure
-from scanpipe.holds.locate import lift
+from scanpipe.holds.locate import check_camera, lift
 from scanpipe.holds.outlines import add_outlines, label_holds
-from scanpipe.holds.refine import main, refine
+from scanpipe.holds.refine import facet_of, main, refine, usable
 
 CELL = 2.0
 RULES = filters.Rules()
@@ -58,7 +58,7 @@ def test_relief_shows_holds_and_not_the_wall():
 def test_evidence_of_a_hold_a_flat_mark_and_a_gap():
     hm = wall([(400, 400, 40)], gaps=[(200, 200, 60)], foreign=[(600, 600, 60)])
     hold, mark = measure(hm, det(400, 400, 40)), measure(hm, det(400, 150, 30))
-    assert hold.rise > 25 and hold.step > 25 and hold.missing < 0.1
+    assert hold.rise > 25 and hold.missing < 0.1
     assert mark.rise == pytest.approx(0, abs=1)
     assert measure(hm, det(200, 200, 30)).missing > 0.9
     assert measure(hm, det(600, 600, 30)).foreign > 0.9
@@ -181,3 +181,51 @@ def test_the_command_reads_and_writes_files(tmp_path):
     main([str(tmp_path), str(tmp_path / "model.json"), str(tmp_path / "d.json"), "--facet", "0", "--out", str(tmp_path / "o.json")])
     holds = json.loads((tmp_path / "o.json").read_text())["holds"]
     assert [h["id"] for h in holds] == ["h"] and holds[0]["outlineMm"]
+
+
+def test_a_camera_in_metres_or_without_a_pose_is_refused_clearly():
+    metres = camera(4000, 400, 1000)
+    metres["t"] = [v / 1000 for v in metres["t"]]
+    with pytest.raises(ValueError, match="metres"):
+        check_camera(metres, FACET)
+    with pytest.raises(ValueError, match="lacks"):
+        check_camera({"R": [1] * 9}, FACET)
+    with pytest.raises(ValueError, match="R \\(9 numbers\\)"):
+        check_camera({**camera(0, 0, 1000), "R": [1, 0, 0]}, FACET)
+    check_camera(camera(0, 0, 1000), FACET)
+
+
+def test_a_perspective_detection_without_x_y_is_skipped_with_a_warning(capsys):
+    dets = [det(400, 400, 40, panel="l"), det(400, 400, 40, panel="l", x=0.5, y=0.5), det(400, 400, 40, panel="ortho")]
+    kept = usable(dets, {"l": camera(0, 0, 1000)})
+    assert len(kept) == 2 and "no x/y" in capsys.readouterr().err
+
+
+def test_an_unknown_facet_is_named_in_the_error(tmp_path):
+    (tmp_path / "m.json").write_text(json.dumps({"segments": [{"facets": [{"id": "0"}, {"id": "5a"}]}]}))
+    with pytest.raises(SystemExit, match="no facet '9'.*0, 5a"):
+        facet_of(tmp_path / "m.json", "9")
+
+
+def test_nan_relief_does_not_leak_into_the_bump_filter():
+    hm = wall([(400, 400, 40)], gaps=[(400, 400, 20)])
+    assert np.isfinite(heightmap.smooth_relief(hm)).all()
+    assert filters.bump_labels(hm, RULES).max() >= 1
+
+
+def test_a_box_with_too_little_surface_to_measure_a_rise_does_not_pass():
+    hm = wall(gaps=[(400, 400, 100)])
+    d = det(400, 400, 40, conf=0.99)
+    d.evidence = measure(hm, d)
+    assert d.evidence.rise is None and not filters.raised(d, RULES)
+
+
+def test_a_facet_under_five_cells_has_no_relief_instead_of_a_crash():
+    hm = heightmap.from_heights(np.full((3, 40), 10.0, np.float32), 0.0, 100.0, CELL)
+    assert np.isnan(hm.relief).all()
+
+
+def test_a_screw_inside_a_hold_seen_in_another_panel_does_not_grow():
+    hm = wall([(400, 400, 40)])
+    kept = filters.apply(hm, [det(400, 400, 45, panel="r"), det(395, 400, 6, conf=0.99, panel="l")], RULES)
+    assert [d.panel for d in kept] == ["r"] and not kept[0].grown

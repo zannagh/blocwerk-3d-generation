@@ -66,7 +66,7 @@ def base_surface(filled: np.ndarray) -> np.ndarray:
 
 def from_heights(height: np.ndarray, a0: float, b1: float, cell: float) -> HeightMap:
     wall = np.isfinite(height) & (height < FOREIGN_MM)
-    if not wall.any():
+    if not wall.any() or min(height.shape) < BASE_CELL:  # nothing seen, or too small to tell a base from a hold
         return HeightMap(height, np.full(height.shape, np.nan, np.float32), a0, b1, cell)
     nearest = ndimage.distance_transform_edt(~wall, return_distances=False, return_indices=True)
     filled = height[tuple(nearest)]
@@ -74,9 +74,17 @@ def from_heights(height: np.ndarray, a0: float, b1: float, cell: float) -> Heigh
     return HeightMap(height, relief, a0, b1, cell)
 
 
+def smooth_relief(hm: HeightMap) -> np.ndarray:
+    """The relief with single-cell noise removed; NaN (no wall surface) counts as flat wall (0), so it neither
+    leaks into the median nor spreads."""
+    return ndimage.median_filter(np.nan_to_num(hm.relief, nan=0.0), 3).astype(np.float32)
+
+
 def load(path: Path, a0: float, b1: float, mm_per_px: float = 0.5) -> HeightMap:
     """a0 and b1: facet position (mm) of the image's top left corner."""
     raw = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
     if raw is None:
         raise FileNotFoundError(f"no readable height map at {path}")
+    if min(raw.shape[:2]) < STEP:
+        raise ValueError(f"height map {path} is {raw.shape[1]} x {raw.shape[0]} px: too small for {STEP} px cells")
     return from_heights(block_median(decode(raw), STEP), a0, b1, STEP * mm_per_px)
