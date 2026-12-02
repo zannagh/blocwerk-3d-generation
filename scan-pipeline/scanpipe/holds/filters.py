@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 import cv2
 import numpy as np
 
+from . import votes
 from .evidence import measure
 from .heightmap import smooth_relief
 
@@ -23,6 +24,9 @@ class Rules:
     bump_min_mm2: float = 400.0
     outline_min_mm2: float = 150.0
     merge_share: float = 0.9  # detections of different panels this close (share of the larger half-size) are one hold
+    min_views: int = 0  # over 0: keep a hold only when this many images show it (replaces the merge; see votes.py)
+    vote_share: float = 0.8  # as merge_share, for the votes
+    vote_size_ratio: float = 0.35  # smaller over larger half-size, at least this to be the same hold
 
 
 def on_wall(d, rules: Rules) -> bool:
@@ -100,4 +104,9 @@ def merge(dets, rules: Rules):
 def apply(hm, dets, rules: Rules):
     for d in dets:
         d.evidence = measure(hm, d)
-    return merge(keep_or_grow(hm, [d for d in dets if on_wall(d, rules) and raised(d, rules)], rules), rules)
+    kept = [d for d in dets if on_wall(d, rules) and raised(d, rules)]
+    if rules.min_views <= 0:
+        return merge(keep_or_grow(hm, kept, rules), rules)
+    grown = [g for panel in sorted({d.panel for d in kept})
+             for g in keep_or_grow(hm, [d for d in kept if d.panel == panel], rules)]  # each image on its own
+    return votes.agreed(grown, rules, rules.min_views)

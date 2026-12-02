@@ -67,6 +67,9 @@ one facet and uses the height map to
 box centre in the panel image, 0..1, and `panel` a name from `panels.json` for perspective panels). The output is
 `{"version": 1, "facet", "holds": [{"id", "a", "b", "half", "conf", "panel", "grown", "outlineMm"}]}`.
 
+`--min-views N` keeps a hold only when N different images show it (`panel` names the image). It replaces the merge.
+Give each image its own panel name, for example the wall image at two sizes plus the perspective panels. Off by default.
+
 ## Output format (stable)
 
 - `poses.json`: `{"schema": "blocwerk-poses/1", "scanId", "convention", "distortion": {"model": "radial", "k1", "k2"}, "stats", "frames": [{"frame", "t", "pose" (16, column-major camera-to-world, ARKit camera axes, ARKit world at LiDAR scale), "intrinsics": {"fx", "fy", "cx", "cy"}, "source": "sfm" | "interpolated"}]}`.
