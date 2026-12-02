@@ -44,7 +44,8 @@ def ratio_matches(da, db) -> np.ndarray:
 
 
 def spread(pts: np.ndarray) -> float:
-    """Area of the points' convex hull over their bounding image area (0 for degenerate sets)."""
+    """Area of the points' convex hull over the area of the box from the image origin to the points'
+    maximum x and y (0 for fewer than 3 points or points on a line)."""
     if len(pts) < 3:
         return 0.0
     hull = cv2.convexHull(pts.astype(np.float32))

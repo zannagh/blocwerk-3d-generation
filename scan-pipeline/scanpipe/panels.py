@@ -172,11 +172,17 @@ def write_panel(ps: PanelScene, name: str, col: int, row: int, grid: CameraGrid,
     return stats
 
 
-def run(package, out: Path, wall_model: Path, size=(W, H)) -> dict:
+def photo_layers(out: Path, scene, use_photos: bool) -> list:
+    """The registered photos as texture layers, only when this run was given photos."""
+    from .photos import load_registered
+    return load_registered(out, scene) if use_photos else []
+
+
+def run(package, out: Path, wall_model: Path, size=(W, H), use_photos: bool = False) -> dict:
     """Writes the standpoint panels and, when the photos stage registered photos, one level panel at
     each photo's camera ("photo view", the photo's lens and size) in the next columns to the right of the end
-    panel (the app steps between panels at adjacent columns only)."""
-    from .photos import load_registered
+    panel (the app steps between panels at adjacent columns only). Photos are used only when this run was
+    given them (`use_photos`), never from an earlier run's photos/photos.json."""
     from .photos_render import photo_grid
     w, h = size
     (out / "panels").mkdir(exist_ok=True)
@@ -188,7 +194,7 @@ def run(package, out: Path, wall_model: Path, size=(W, H)) -> dict:
     views = load_views(package, out)
     depth = DepthRenders(views, mesh)
     ps = PanelScene(views, depth, (ImageCache(views, 24), ImageCache(views, 2000, reduce=8)),
-                    load_registered(out, depth.scene), model_facets, M, out)
+                    photo_layers(out, depth.scene, use_photos), model_facets, M, out)
     f = (w / 2) / np.tan(np.radians(HFOV / 2))
     stands, out_dir = layout(facets, floor_y)
     doc, stats = {"version": 1, "frame": "wall model (model.json Json), millimetres", "panels": {}}, {}

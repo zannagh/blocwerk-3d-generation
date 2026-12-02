@@ -112,7 +112,9 @@ def match_to_photos(render: np.ndarray, photo: np.ndarray, weight: np.ndarray, f
     filled, clipped = 0, 0
     if fill:
         out, filled, clipped = photo_where_video_failed(out, render, photo, weight, seen)
-    stats = {"matched_px": int(both.sum()), "luma_curve_at_64_128_192": curve[[64, 128, 192]].round(1).tolist(), "gains_bgr": gains.round(3).tolist(), "filled_px": filled, "clipped_px_from_photo": clipped,
+    stats = {"matched_px": int(both.sum()),
+             "luma_curve_at_64_128_192": curve[[64, 128, 192]].round(1).tolist(),
+             "gains_bgr": gains.round(3).tolist(), "filled_px": filled, "clipped_px_from_photo": clipped,
              "exposure_gain_p10_p90": np.percentile(field[both], [10, 90]).round(3).tolist()}
     return out, stats
 

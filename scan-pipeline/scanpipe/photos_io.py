@@ -48,6 +48,20 @@ def list_photos(paths: list[Path]) -> list[Path]:
     return out
 
 
+def unique_stems(files: list[Path]) -> None:
+    """Photos are stored by file stem; two files with one stem would overwrite each other."""
+    seen: dict[str, Path] = {}
+    for f in files:
+        if f.stem in seen:
+            raise ValueError(f"two photos share the name {f.stem!r}: {seen[f.stem]} and {f}; rename one")
+        seen[f.stem] = f
+
+
+def photo_inputs(paths: list[Path]) -> list:
+    """What a photos run depends on: each photo file's path, size and modification time."""
+    return [[str(f.resolve()), f.stat().st_size, f.stat().st_mtime_ns] for f in list_photos(paths)]
+
+
 def _open_image(path: Path, tmp: Path) -> Image.Image:
     if path.suffix.lower() != ".heic":
         return Image.open(path)

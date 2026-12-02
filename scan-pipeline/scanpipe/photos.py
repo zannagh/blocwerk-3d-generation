@@ -9,6 +9,7 @@ pinhole camera), <name>-render.jpg, <name>-render-colour.jpg and <name>-compare.
 then takes colour from the photos and adds one level "photo view" panel per photo.
 """
 
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -22,7 +23,7 @@ from .ortho_views import DepthRenders, ImageCache, load_views
 from .panels import render_camera
 from .photo_camera import PhotoCamera
 from .photos_colour import apply_tone, harmonise, match_to_photos
-from .photos_io import list_photos, load_photo
+from .photos_io import list_photos, load_photo, unique_stems
 from .photos_register import register
 from .photos_render import PhotoLayer, photo_grid, sample_layers, side_by_side, undistorted
 
@@ -64,51 +65,72 @@ def harmonise_all(photos, scene) -> dict[str, dict]:
     return out
 
 
-def keyframe_render(out: Path, name: str, grid, views, depth, caches) -> tuple[np.ndarray, float]:
-    """The keyframe render at the photo's camera; an existing one newer than the mesh is reused."""
-    path = out / "photos" / f"{name}-render.jpg"
-    if path.exists() and path.stat().st_mtime > (out / "surface" / "mesh.ply").stat().st_mtime:
+def render_key(cam: PhotoCamera) -> str:
+    """Identifies a photo's render by its registered pose and intrinsics."""
+    return hashlib.sha1(json.dumps(cam.to_json(), sort_keys=True).encode()).hexdigest()[:16]
+
+
+def keyframe_render(out: Path, name: str, cam: PhotoCamera, grid, views, depth, caches) -> tuple[np.ndarray, float]:
+    """The keyframe render at the photo's camera; an existing one is reused when it is newer than the mesh
+    and was rendered for the same registered pose and intrinsics."""
+    path, key_path = out / "photos" / f"{name}-render.jpg", out / "photos" / f"{name}-render.key"
+    key = render_key(cam)
+    if (path.exists() and path.stat().st_mtime > (out / "surface" / "mesh.ply").stat().st_mtime
+            and key_path.exists() and key_path.read_text() == key):
         render = cv2.imread(str(path))
         render[render.sum(-1) < 6] = 0  # JPEG noise in the unseen black
         return render, 0.0
     start = time.time()
-    return render_camera(grid, views, depth, *caches), time.time() - start
+    render = render_camera(grid, views, depth, *caches)
+    key_path.unlink(missing_ok=True)  # written by write_compare once the new render is on disk
+    return render, time.time() - start
 
 
 def compare(out: Path, name: str, cam: PhotoCamera, image, views, depth, caches, layers, label="photo") -> dict:
     """Keyframe render at the photo's camera, recoloured by the photos, next to the photo."""
     grid = photo_grid(cam, depth.scene)
-    render, seconds = keyframe_render(out, name, grid, views, depth, caches)
+    render, seconds = keyframe_render(out, name, cam, grid, views, depth, caches)
     photo, weight = sample_layers(layers, grid)
     coloured, colour_stats = match_to_photos(render, photo, weight)
     und = undistorted(image, cam)  # the photo as harmonised to the reference photo's exposure
-    write_compare(out / "photos", name, und, render, coloured, seconds > 0, label)
+    write_compare(out / "photos", name, und, render, coloured, seconds > 0, label, render_key(cam))
     seen = render.sum(-1) > 0
     return {"render_s": round(seconds), "render_covered": round(float(seen.mean()), 3),
             "colour": colour_stats}
 
 
-def run(package, out: Path, photo_paths: list[Path], wall_model: Path | None, ground_truth: Path | None) -> dict:
+def register_one(path: Path, views, scene, out: Path, ground_truth: Path | None):
+    """(photo, camera, stats), or (None, None, the reason) for a photo that cannot be read or registered:
+    an optional input is reported and skipped, never aborts the stage."""
+    try:
+        photo = load_photo(path)
+        start = time.time()
+        cam, stats = register(photo, views, scene)
+    except Exception as error:  # undecodable file, or RuntimeError: no registration
+        return None, None, f"{type(error).__name__}: {error}"
+    stats["register_s"] = round(time.time() - start)
+    stats["exif"] = photo.exposure
+    if ground_truth:  # evaluation only
+        stats["markers"] = photo_markers.run(cam, photo.image, out, ground_truth / "model.json")
+    return photo, cam, stats
+
+
+def run(package, out: Path, photo_paths: list[Path], ground_truth: Path | None) -> dict:
     d = out / "photos"
     d.mkdir(exist_ok=True)
+    files = list_photos(photo_paths)
+    unique_stems(files)
     views = load_views(package, out)
     mesh = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
     depth = DepthRenders(views, mesh)
     caches = (ImageCache(views, 24), ImageCache(views, 2000, reduce=8))
     doc, photos = {"version": 1, "frame": "scan world (poses.json), metres; OpenCV camera, x_cam = R X + t",
                    "photos": {}}, []
-    for path in list_photos(photo_paths):
-        photo = load_photo(path)
-        start = time.time()
-        try:
-            cam, stats = register(photo, views, depth.scene)
-        except RuntimeError as error:  # an optional input: a photo that does not register is reported and skipped
-            doc["failed"] = {**doc.get("failed", {}), photo.name: str(error)}
+    for path in files:
+        photo, cam, stats = register_one(path, views, depth.scene, out, ground_truth)
+        if photo is None:
+            doc["failed"] = {**doc.get("failed", {}), path.stem: stats}
             continue
-        stats["register_s"] = round(time.time() - start)
-        stats["exif"] = photo.exposure
-        model = ground_truth / "model.json" if ground_truth else wall_model
-        stats["markers"] = photo_markers.run(cam, photo.image, out, model)
         cv2.imwrite(str(d / f"{photo.name}.jpg"), photo.image, [cv2.IMWRITE_JPEG_QUALITY, 95])
         doc["photos"][photo.name] = {"file": path.name, "camera": cam.to_json(), "stats": stats}
         photos.append((photo, cam, stats))
@@ -129,10 +151,11 @@ def run(package, out: Path, photo_paths: list[Path], wall_model: Path | None, gr
     return {**result, "failed": doc.get("failed", {})} if "failed" in doc else result
 
 
-def write_compare(d: Path, name: str, und, render, coloured, new_render: bool, label: str):
+def write_compare(d: Path, name: str, und, render, coloured, new_render: bool, label: str, key: str):
     cv2.imwrite(str(d / f"{name}-photo.jpg"), und, [cv2.IMWRITE_JPEG_QUALITY, 90])
     if new_render:  # a reused render stays as it was (no second JPEG pass)
         cv2.imwrite(str(d / f"{name}-render.jpg"), render, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        (d / f"{name}-render.key").write_text(key)
     cv2.imwrite(str(d / f"{name}-render-colour.jpg"), coloured, [cv2.IMWRITE_JPEG_QUALITY, 90])
     cv2.imwrite(str(d / f"{name}-compare.jpg"), side_by_side(und, render, (label, "render (keyframes)")))
     cv2.imwrite(str(d / f"{name}-compare-colour.jpg"),

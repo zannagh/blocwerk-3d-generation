@@ -31,6 +31,13 @@ def parse(argv=None):
     return p.parse_args(argv)
 
 
+def finished(marker: Path, fn, ctx) -> bool:
+    """A stage with a .done marker is finished if the inputs it ran with are the current ones."""
+    if not marker.exists():
+        return False
+    return json.loads(marker.read_text()).get("inputs") == fn.inputs(ctx)
+
+
 def main(argv=None):
     args = parse(argv)
     out = args.out.expanduser().resolve()
@@ -44,10 +51,10 @@ def main(argv=None):
     iteration = bench.iteration_id()
     for name in todo:
         marker = done / f"{name}.json"
-        if marker.exists() and not forced:
+        fn = stages.STAGES[name]
+        if finished(marker, fn, ctx) and not forced:
             print(f"[{name}] done earlier, skipped", flush=True)
             continue
-        fn = stages.STAGES[name]
         if not fn.applies(ctx):
             print(f"[{name}] not applicable, skipped", flush=True)
             continue
@@ -59,7 +66,7 @@ def main(argv=None):
         row = bench.record(out, iteration, name, seconds, ctx.host_of(name) == "gpu-pc", stats, ctx.remote_peaks)
         with open(marker, "w") as handle:
             json.dump({"stage": name, "seconds": seconds, "host": ctx.host_of(name), "iteration": iteration,
-                       "benchmark": row, "stats": stats}, handle, indent=1)
+                       "inputs": fn.inputs(ctx), "benchmark": row, "stats": stats}, handle, indent=1)
         print(f"[{name}] finished in {seconds:.0f} s: {json.dumps(stats)[:400]}", flush=True)
 
 

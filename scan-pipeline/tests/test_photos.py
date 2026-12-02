@@ -78,3 +78,90 @@ def test_harmonised_keeps_the_reference_photo():
     assert harmonised(img, None) is img
     darker = harmonised(img, {"luma_curve": (np.arange(256) * 0.5).tolist(), "gains_bgr": [1, 1, 1]})
     assert abs(int(darker[0, 0, 0]) - 50) <= 1
+
+
+def test_corrupt_photo_is_reported_not_raised(tmp_path):
+    from scanpipe.photos import register_one
+    bad = tmp_path / "bad.jpg"
+    bad.write_bytes(b"not an image")
+    photo, cam, reason = register_one(bad, None, None, tmp_path, None)
+    assert photo is None and cam is None and "Error" in reason
+
+
+def test_markers_only_with_ground_truth(tmp_path, monkeypatch):
+    from scanpipe import photos
+    from scanpipe.photos_io import Photo
+    img = np.zeros((4, 4, 3), np.uint8)
+    monkeypatch.setattr(photos, "load_photo", lambda p: Photo("a", img, 0.0, {}))
+    monkeypatch.setattr(photos, "register", lambda *a: (camera(), {}))
+    calls = []
+    monkeypatch.setattr(photos.photo_markers, "run", lambda *a: calls.append(a) or {"n": 1})
+    assert "markers" not in photos.register_one(tmp_path / "a.jpg", None, None, tmp_path, None)[2]
+    assert not calls
+    stats = photos.register_one(tmp_path / "a.jpg", None, None, tmp_path, tmp_path / "gt")[2]
+    assert stats["markers"] == {"n": 1} and calls[0][3] == tmp_path / "gt" / "model.json"
+
+
+def test_same_stem_in_two_folders_is_rejected(tmp_path):
+    import pytest
+    from scanpipe.photos_io import unique_stems
+    (tmp_path / "x").mkdir()
+    (tmp_path / "y").mkdir()
+    a, b = tmp_path / "x" / "IMG_1.jpg", tmp_path / "y" / "IMG_1.heic"
+    with pytest.raises(ValueError, match="IMG_1"):
+        unique_stems([a, b])
+    unique_stems([a, tmp_path / "y" / "IMG_2.jpg"])
+
+
+def test_render_is_reused_only_for_the_same_registration(tmp_path, monkeypatch):
+    import cv2
+    from scanpipe import photos
+    (tmp_path / "photos").mkdir()
+    (tmp_path / "surface").mkdir()
+    (tmp_path / "surface" / "mesh.ply").write_bytes(b"m")
+    import os
+    os.utime(tmp_path / "surface" / "mesh.ply", (1, 1))
+    cv2.imwrite(str(tmp_path / "photos" / "a-render.jpg"), np.full((8, 8, 3), 200, np.uint8))
+    cam = camera()
+    (tmp_path / "photos" / "a-render.key").write_text(photos.render_key(cam))
+    fresh = np.zeros((8, 8, 3), np.uint8)
+    monkeypatch.setattr(photos, "render_camera", lambda *a: fresh)
+    assert photos.keyframe_render(tmp_path, "a", cam, None, None, None, ())[1] == 0.0
+    moved = cam.with_params(cam.params() + np.r_[0.01, 0, 0, 0, 0, 0, 0, 0, 0])
+    assert photos.render_key(moved) != photos.render_key(cam)
+    render, seconds = photos.keyframe_render(tmp_path, "a", moved, None, None, None, ())
+    assert render is fresh and seconds > 0
+
+
+def test_photo_inputs_change_with_the_photo_set(tmp_path):
+    from scanpipe.photos_io import photo_inputs
+    (tmp_path / "a.jpg").write_bytes(b"1")
+    (tmp_path / "b.jpg").write_bytes(b"22")
+    assert photo_inputs([tmp_path / "a.jpg"]) != photo_inputs([tmp_path / "b.jpg"])
+    assert photo_inputs([tmp_path / "a.jpg"]) == photo_inputs([tmp_path / "a.jpg"])
+
+
+def test_done_stage_reruns_when_its_photos_differ(tmp_path):
+    import json
+    from types import SimpleNamespace
+    from scanpipe import cli, stages
+    (tmp_path / "a.jpg").write_bytes(b"1")
+    (tmp_path / "b.jpg").write_bytes(b"22")
+    fn = stages.STAGES["photos"]
+    first = SimpleNamespace(photos=[tmp_path / "a.jpg"])
+    marker = tmp_path / "photos.json"
+    assert not cli.finished(marker, fn, first)
+    marker.write_text(json.dumps({"inputs": fn.inputs(first)}))
+    assert cli.finished(marker, fn, first)
+    assert not cli.finished(marker, fn, SimpleNamespace(photos=[tmp_path / "b.jpg"]))
+    plain = stages.STAGES["surface"]  # stages without photo inputs are skipped as before
+    marker.write_text(json.dumps({"stage": "surface"}))
+    assert cli.finished(marker, plain, first)
+
+
+def test_panels_ignore_a_stale_photos_json_without_photos(tmp_path, monkeypatch):
+    from scanpipe import panels, photos
+    layers = [object()]
+    monkeypatch.setattr(photos, "load_registered", lambda out, scene: layers)
+    assert panels.photo_layers(tmp_path, None, False) == []
+    assert panels.photo_layers(tmp_path, None, True) is layers
