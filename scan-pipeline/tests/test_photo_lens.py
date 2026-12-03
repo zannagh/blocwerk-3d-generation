@@ -1,0 +1,67 @@
+import cv2
+import numpy as np
+
+from scanpipe import photo_lens_fit as f
+from scanpipe.facets import Facet
+from scanpipe.photo_camera import PhotoCamera
+from scanpipe.photo_lens_match import match
+from scanpipe.photo_lens_view import colour
+
+
+def camera(k1=-0.002, k2=0.0004):
+    return PhotoCamera(np.eye(3), np.zeros(3), 1600.0, 2016.0, 1512.0, k1, k2, 4032, 3024)
+
+
+def seen(true, assumed, n=1500, noise=0.5, seed=0):
+    """Matches of a bumpy wall seen by `true`, to be explained starting from `assumed`."""
+    rng = np.random.default_rng(seed)
+    u, v = rng.uniform(40, 3990, n), rng.uniform(40, 2980, n)
+    d = true.rays(u, v)
+    points = d * (rng.uniform(2.0, 4.0, n) / d[:, 2])[:, None]
+    return f.Matches(assumed, points, np.stack([u, v], 1) + rng.normal(0, noise, (n, 2)))
+
+
+def test_a_wrong_lens_is_found_and_accepted():
+    truth, wrong = camera(), camera(-0.0116, 0.0042)
+    (cam, verdict), = f.refine([seen(truth, wrong)])
+    assert verdict["accepted"]
+    assert verdict["checked_px_p50_p90_new"][0] < 1.0 < verdict["checked_px_p50_p90_old"][0]
+    assert abs(cam.k1 - truth.k1) < 0.003
+
+
+def test_a_camera_that_is_already_right_is_kept():
+    truth = camera()
+    s = seen(truth, truth)
+    (cam, verdict), = f.refine([s])
+    assert not verdict["accepted"] and cam is truth
+
+
+def test_matches_that_only_fit_the_fitting_blocks_are_rejected():
+    s = seen(camera(), camera())
+    s.pixels[~s.check_half()] += (6.0, 0.0)  # a shift only the fitting half shows
+    (cam, verdict), = f.refine([s])
+    assert not verdict["accepted"] and cam is s.cam
+
+
+def test_too_few_matches_change_nothing():
+    s = seen(camera(), camera(-0.01, 0.004), n=20)
+    (cam, verdict), = f.refine([s])
+    assert cam is s.cam and verdict["why"] == "too few matches"
+
+
+def test_a_shifted_picture_is_found_where_it_moved():
+    rng = np.random.default_rng(2)
+    image = cv2.GaussianBlur(rng.integers(0, 255, (400, 500, 3), np.uint8), (0, 0), 2)
+    image = cv2.normalize(image, None, 0, 255, cv2.NORM_MINMAX)
+    moved = cv2.warpAffine(image, np.float32([[1, 0, 7], [0, 1, -4]]), (500, 400))
+    centres, found = match(image, moved, np.ones((400, 500), bool))
+    assert len(centres) > 20
+    assert np.abs(np.median(found - centres, axis=0) - (7, -4)).max() < 0.3
+
+
+def test_a_point_takes_the_colour_of_the_nearest_facet():
+    u, v = np.array((1.0, 0, 0)), np.array((0, 1.0, 0))
+    wall = Facet("0", "0", np.zeros(3), u, v, np.cross(u, v), 0.0, 1.0, 0.0, 1.0)
+    image = np.full((500, 500, 3), 90, np.uint8)
+    bgr, owner = colour(np.array([(0.5, 0.5, 0.02), (0.5, 0.5, 2.0)]), [(wall, image)])
+    assert owner.tolist() == [0, -1] and bgr[0].tolist() == [90, 90, 90]

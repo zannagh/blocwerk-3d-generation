@@ -4,7 +4,7 @@ import socket
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import align, dense, keyframes, ortho, panels, photos, photos_io, report, sfm, surface
+from . import align, dense, keyframes, ortho, panels, photo_lens, photos, photos_io, report, sfm, surface
 from .package import ScanPackage
 from .runner import LocalRunner, PcRunner
 
@@ -111,6 +111,11 @@ def run_ortho(ctx: Context) -> dict:
 @stage("photos", applies=lambda ctx: bool(ctx.photos), inputs=photo_inputs)
 def run_photos(ctx: Context) -> dict:
     return photos.run(ctx.package, ctx.out, ctx.photos, ctx.ground_truth)
+
+
+@stage("photo-lens", applies=lambda ctx: bool(ctx.photos) and ctx.wall_model is not None, inputs=photo_inputs)
+def run_photo_lens(ctx: Context) -> dict:
+    return photo_lens.run(ctx.out, ctx.wall_model)
 
 
 @stage("panels", applies=lambda ctx: ctx.wall_model is not None, inputs=photo_inputs)

@@ -13,7 +13,8 @@ from pathlib import Path
 from . import bench, stages
 from .package import ScanPackage
 
-ORDER = ["keyframes", "sfm", "poses", "eval-poses", "dense", "surface", "eval-surface", "ortho", "photos", "panels", "report"]
+ORDER = ["keyframes", "sfm", "poses", "eval-poses", "dense", "surface", "eval-surface", "ortho", "photos", "photo-lens",
+         "panels", "report"]
 
 
 def parse(argv=None):
