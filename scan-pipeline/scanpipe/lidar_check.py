@@ -32,9 +32,9 @@ class LidarDepths:
         if frame in self.cache:
             self.cache.move_to_end(frame)
             return self.cache[frame]
-        i = int(np.argmin(np.abs(self.frames - frame)))
         value = None
-        if abs(int(self.frames[i]) - frame) <= FRAME_GAP:
+        i = int(np.argmin(np.abs(self.frames - frame))) if len(self.frames) else -1
+        if i >= 0 and abs(int(self.frames[i]) - frame) <= FRAME_GAP:
             depth, conf = self.package.load_depth(self.entries[i])
             value = depth.astype(np.float16), conf.astype(np.uint8)
         self.cache[frame] = value
@@ -87,6 +87,8 @@ def contradicted(at, past, min_past: int = 8, ratio: float = 5.0):
 def carve(mesh: o3d.geometry.TriangleMesh, frames, lidar: LidarDepths, project, voxel: float = 0.02):
     """Removes vertices whose `voxel` cell the LiDAR looks through. Returns the removed share."""
     verts = np.asarray(mesh.vertices)
+    if not len(verts):
+        return 0.0
     cells, inverse = np.unique(np.floor(verts / voxel).astype(np.int32), axis=0, return_inverse=True)
     inverse = inverse.ravel()
     n = np.bincount(inverse)

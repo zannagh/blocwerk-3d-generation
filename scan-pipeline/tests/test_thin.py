@@ -23,3 +23,10 @@ def test_rays_pass_the_thin_thing_only_when_something_is_behind():
     d /= np.linalg.norm(d, axis=1, keepdims=True)
     t, _ = cast_past_thin(s, np.zeros(3), d, np.array([True, True]), np.array([3.0, 3.0]))
     assert np.isclose(t[0], 3.0, atol=0.01) and t[1] < 2.1
+
+
+def test_a_horizontal_bar_stays():
+    """Documented limit: only upright things are looked past."""
+    d = np.full((60, 60), 3.0)
+    d[30:33, :] = 2.0
+    assert not thin_in_front(d, 9)[0].any()

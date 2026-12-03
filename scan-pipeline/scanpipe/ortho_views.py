@@ -4,7 +4,7 @@ Effective resolution (px per mm on the surface) = nominal (f / distance * sqrt(c
 * 1.5 px / max(1.5 px, total blur), total blur = hypot(motion blur, defocus). Defocus follows a
 thin-lens model fitted on scan 1's marker edges: 6.6 px * |1/d - 1/d_focus| (d in m). With
 autofocus (lens position changes) the focus distance is the frame's centre LiDAR depth; with a
-locked lens it is `locked_focus_m`.
+locked lens, or without LiDAR, it is `locked_focus_m`.
 """
 
 import json
@@ -76,7 +76,7 @@ def load_views(package: ScanPackage, out: Path, locked_focus_m: float = 1.95) ->
                    [0, poses[f]["intrinsics"]["fy"], poses[f]["intrinsics"]["cy"]], [0, 0, 1]] for f in frames])
     lens = package.lens_position()
     autofocus = np.nanstd(lens) > 0.01
-    focus = centre_depths(package, frames) if autofocus else np.full(len(frames), locked_focus_m)
+    focus = centre_depths(package, frames) if autofocus and package.depth_entries() else np.full(len(frames), locked_focus_m)
     return Views(frames, c2w, np.linalg.inv(c2w), K, np.array([rows[f]["blur_px"] for f in frames]), focus,
                  [out / "keyframes" / "images" / rows[f]["image"] for f in frames], package.size,
                  dist.get("k1", 0.0), dist.get("k2", 0.0))
@@ -113,7 +113,10 @@ def frame_projector(out: Path, size: tuple):
 
 def open_scene(package: ScanPackage, out: Path, mesh: o3d.geometry.TriangleMesh, step: int = 3):
     """(views, occlusion) for texturing; the mesh loses the parts the LiDAR looks straight through
-    (every `step`-th depth map is asked)."""
+    (every `step`-th depth map is asked). Without depth maps the mesh alone decides what is visible."""
+    if not package.depth_entries():
+        views = load_views(package, out)
+        return views, DepthRenders(views, mesh)
     lidar = LidarDepths(package)
     carving = LidarDepths(package, capacity=1)
     share = carve(mesh, [int(f) for f in lidar.frames[::step]], carving, frame_projector(out, package.size))

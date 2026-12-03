@@ -102,7 +102,9 @@ class LayerMap:
 
 def thin_in_front(depth: np.ndarray, width: int, gap: float = 0.25):
     """(thin, behind): cells of things narrower than `width` cells (a rope, a pole) that stand more than `gap` m nearer
-    than what is on both sides of them, and the distance of that. `depth` is the distance per cell, inf where nothing is hit."""
+    than what is left and right of them, and the distance of that. `depth` is the distance per cell, inf where nothing is hit.
+    Upright things only: a horizontal bar or rope stays. Looking up and down as well would also take the
+    mat's front edge at the bottom of a panel for a thin thing."""
     d = np.where(np.isfinite(depth), depth, np.nan)
     if np.isnan(d).all():
         return np.zeros(depth.shape, bool), depth
