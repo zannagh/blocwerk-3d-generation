@@ -15,9 +15,9 @@ import numpy as np
 import open3d as o3d
 
 from . import facet_fit, facets as facet_model
-from .ortho_labels import CELL, label, gains, make_grid
+from .ortho_labels import CELL, fill_empty_cells, gains, label, make_grid
 from .ortho_render import render
-from .ortho_views import DepthRenders, ImageCache, load_views
+from .ortho_views import ImageCache, open_scene
 
 THRESHOLDS = (5, 8, 10, 12, 15)
 
@@ -53,6 +53,8 @@ def render_facet(f, views, depth, cache, small, scene, g, out: Path, flat=False,
     grid = make_grid(f, g, scene, flat=flat)
     depth.extra = 0.30 if flat else 0.0
     topv, tops, samples = label(views, depth, grid)
+    if not flat:
+        topv = fill_empty_cells(topv)
     gain = gains(views, depth, grid, topv, samples, small)
     canvas = np.zeros((grid.h, grid.w, 3), np.uint8)
     heights = None if flat else np.zeros((grid.h, grid.w), np.uint16)
@@ -100,8 +102,7 @@ def run(package, out: Path, wall_model: Path, g: float = 0.0005) -> dict:
     d.mkdir(exist_ok=True)
     mesh = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
     facets, fit_stats = place_facets(package, out, wall_model, mesh)
-    views = load_views(package, out)
-    depth = DepthRenders(views, mesh)
+    views, depth = open_scene(package, out, mesh)
     cache, small = ImageCache(views, 24), ImageCache(views, 2000, reduce=8)
     rows, canvases = [], []
     for f in facets:
