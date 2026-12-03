@@ -1,12 +1,11 @@
-"""Main wall as a web mesh: glTF 2.0 JSON with the buffer embedded as base64 (web/mesh.gltf.json) and
-the texture as a separate JPEG (web/mesh-texture.jpg), because the page host serves neither .glb nor .bin.
-Geometry: the dense mesh cropped to the main facet (-5..+40 cm off the plane), decimated (default
-500k triangles, ~15 MB). Texture: the facet's height-aware orthophoto with planar UVs.
-Coordinates: metres, x along the wall from a0, y up the facet from b0, z out of the wall.
-Loads with three.js r128 GLTFLoader.
+"""The wall as a web mesh: glTF 2.0 JSON with the buffer embedded as base64 (web/mesh.gltf.json) and one texture
+as a separate JPEG (web/mesh-texture.jpg), because the page host serves neither .glb nor .bin.
+Geometry: the dense mesh cropped to the wall's facets and decimated as one mesh, then split by facet, so facets
+that meet share their border vertices. Texture: each facet's height-aware orthophoto with planar UVs, packed into
+one atlas (webmesh_atlas). Coordinates: metres in the main facet's frame (x along from a0, y up from b0, z out of
+the wall). Loads with three.js r128 GLTFLoader.
 """
 
-import base64
 import json
 from pathlib import Path
 
@@ -14,76 +13,93 @@ import cv2
 import numpy as np
 import open3d as o3d
 
-from . import facets as facet_model
+from . import facets as facet_model, webmesh_atlas, webmesh_gltf
+from .webmesh_facets import owners
+
+SMALL_PIECE = 100  # side-facet fragments with fewer triangles are dropped
+QUALITIES = (85, 80, 75, 70, 65, 60)
 
 
-def crop_to_facet(mesh, f, margin=0.02, depth=(-0.05, 0.40)):
-    V = np.asarray(mesh.vertices)
-    a, b, n = f.to_abn(V)
-    keep = (a > f.a0 - margin) & (a < f.a1 + margin) & (b > f.b0 - margin) & (b < f.b1 + margin) & \
-           (n > depth[0]) & (n < depth[1])
-    m = o3d.geometry.TriangleMesh(mesh)
-    m.remove_vertices_by_mask(~keep)
-    m.remove_unreferenced_vertices()
-    return m
-
-
-def to_facet_frame(V, f):
+def to_frame(V, f):
     a, b, n = f.to_abn(V)
     return np.stack([a - f.a0, b - f.b0, n], 1).astype(np.float32)
 
 
-def gltf(pos, uv, idx, texture_name):
-    blobs, views, accessors = [], [], []
-
-    def add(arr, target, comp, typ, minmax=False):
-        data = arr.tobytes()
-        pad = (-len(data)) % 4
-        offset = sum(len(b) for b in blobs)
-        blobs.append(data + b"\0" * pad)
-        views.append({"buffer": 0, "byteOffset": offset, "byteLength": len(data), "target": target})
-        acc = {"bufferView": len(views) - 1, "componentType": comp, "count": len(arr), "type": typ}
-        if minmax:
-            acc["min"], acc["max"] = arr.min(0).tolist(), arr.max(0).tolist()
-        accessors.append(acc)
-        return len(accessors) - 1
-
-    p = add(pos, 34962, 5126, "VEC3", True)
-    t = add(uv, 34962, 5126, "VEC2")
-    i = add(idx.ravel().astype(np.uint32), 34963, 5125, "SCALAR")
-    buf = b"".join(blobs)
-    return {
-        "asset": {"version": "2.0", "generator": "scan-pipeline"},
-        "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0, "name": "main wall"}],
-        "meshes": [{"primitives": [{"attributes": {"POSITION": p, "TEXCOORD_0": t}, "indices": i, "material": 0}]}],
-        "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0,
-                                                "roughnessFactor": 1.0}, "doubleSided": True}],
-        "textures": [{"source": 0, "sampler": 0}],
-        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
-        "images": [{"uri": texture_name, "mimeType": "image/jpeg"}],
-        "buffers": [{"byteLength": len(buf), "uri": "data:application/octet-stream;base64," + base64.b64encode(buf).decode()}],
-        "bufferViews": views, "accessors": accessors,
-    }
+def arrays(mesh):
+    return np.asarray(mesh.vertices), np.asarray(mesh.triangles)
 
 
-def run(out: Path, wall_model: Path, triangles: int = 500000, texture_px: int = 3200, max_texture_bytes: int = 1_000_000) -> dict:
+def crop(mesh, facets):
+    """The triangles that belong to any of the facets."""
+    V, T = arrays(mesh)
+    m = o3d.geometry.TriangleMesh(mesh)
+    m.remove_triangles_by_mask(owners(V, T, facets) < 0)
+    m.remove_unreferenced_vertices()
+    return m
+
+
+def without_crumbs(mesh, owner):
+    """`owner` with small loose pieces of the side facets dropped (-1)."""
+    labels, sizes, _ = mesh.cluster_connected_triangles()
+    small = np.asarray(sizes)[np.asarray(labels)] < SMALL_PIECE
+    return np.where(small & (owner > 0), -1, owner)
+
+
+def split(mesh, facets, owner, charts, atlas_shape):
+    """(positions in the main frame, atlas UVs, triangles): per facet its own vertex copies at the same places."""
+    V, T = arrays(mesh)
+    pos, uv, idx, used = [], [], [], 0
+    for i, (f, chart) in enumerate(zip(facets, charts)):
+        tris = T[owner == i]
+        if not len(tris):
+            continue
+        keep, local = np.unique(tris, return_inverse=True)
+        a, b, _ = f.to_abn(V[keep])
+        pos.append(to_frame(V[keep], facets[0]))
+        uv.append(webmesh_atlas.chart_uv(a, b, f, chart, atlas_shape))
+        idx.append(local.reshape(-1, 3) + used)
+        used += len(keep)
+    return np.concatenate(pos), np.concatenate(uv), np.concatenate(idx)
+
+
+def textured_facets(out: Path, wall_model: Path):
+    """(facets in the scan world, their orthophotos): the main facet first, those without an image left out."""
+    M = np.array(json.load(open(out / "ortho" / "facets-world.json"))["model_to_world"])
+    pairs = []
+    for f in facet_model.transform(facet_model.load_facets(wall_model), M):
+        image = cv2.imread(str(out / "ortho" / f"facet-{f.fid}.jpg"))
+        if image is not None:
+            pairs.append((f, image))
+        elif not pairs:
+            raise RuntimeError(f"no orthophoto of the main facet {f.fid}")
+    return [f for f, _ in pairs], [im for _, im in pairs]
+
+
+def write_texture(path: Path, atlas, main, max_main_bytes: int) -> int:
+    """Writes the atlas at the JPEG quality the main facet alone would get within `max_main_bytes`."""
+    for quality in QUALITIES:
+        if len(cv2.imencode(".jpg", main, [cv2.IMWRITE_JPEG_QUALITY, quality])[1]) <= max_main_bytes:
+            break
+    cv2.imwrite(str(path), atlas, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    return quality
+
+
+def run(out: Path, wall_model: Path, triangles: int = 780000, texture_px: int = 3200,
+        max_main_texture_bytes: int = 1_000_000) -> dict:
     dst = out / "web"
     dst.mkdir(exist_ok=True)
-    M = np.array(json.load(open(out / "ortho" / "facets-world.json"))["model_to_world"])
-    f = facet_model.transform(facet_model.load_facets(wall_model), M)[0]
-    mesh = crop_to_facet(o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply")), f)
+    facets, images = textured_facets(out, wall_model)
+    mesh = crop(o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply")), facets)
     mesh = mesh.simplify_quadric_decimation(triangles)
     mesh.remove_unreferenced_vertices()
-    pos = to_facet_frame(np.asarray(mesh.vertices), f)
-    uv = np.stack([pos[:, 0] / (f.a1 - f.a0), 1.0 - pos[:, 1] / (f.b1 - f.b0)], 1).astype(np.float32)
-    img = cv2.imread(str(out / "ortho" / f"facet-{f.fid}.jpg"))
-    k = texture_px / max(img.shape[:2])
-    img = cv2.resize(img, (int(img.shape[1] * k), int(img.shape[0] * k)), interpolation=cv2.INTER_AREA)
-    for quality in (85, 80, 75, 70, 65, 60):
-        cv2.imwrite(str(dst / "mesh-texture.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, quality])
-        if (dst / "mesh-texture.jpg").stat().st_size <= max_texture_bytes:
-            break
-    doc = gltf(pos, uv, np.asarray(mesh.triangles), "mesh-texture.jpg")
+    owner = without_crumbs(mesh, owners(*arrays(mesh), facets))
+    atlas, charts, others = webmesh_atlas.build(images, texture_px)
+    x, y, w, h = charts[0]
+    quality = write_texture(dst / "mesh-texture.jpg", atlas, atlas[y:y + h, x:x + w], max_main_texture_bytes)
+    pos, uv, idx = split(mesh, facets, owner, charts, atlas.shape)
+    doc = webmesh_gltf.document(pos, uv, idx, "mesh-texture.jpg")
     (dst / "mesh.gltf.json").write_text(json.dumps(doc, separators=(",", ":")))
-    return {"triangles": len(mesh.triangles), "vertices": len(pos), "texture_px": list(img.shape[1::-1]),
+    return {"triangles": len(idx), "vertices": len(pos), "texture_px": list(atlas.shape[1::-1]),
+            "jpeg_quality": quality, "side_facet_sampling": others,
+            "facet_triangles": {f.fid: int((owner == i).sum()) for i, f in enumerate(facets)},
             "mb": round(sum(p.stat().st_size for p in dst.iterdir()) / 2 ** 20, 2)}
