@@ -2,7 +2,8 @@
 as a separate JPEG (web/mesh-texture.jpg), because the page host serves neither .glb nor .bin.
 Geometry: the dense mesh cropped to the wall's facets and decimated as one mesh, then split by facet, so facets
 that meet share their border vertices. Texture: each facet's height-aware orthophoto with planar UVs, packed into
-one atlas (webmesh_atlas). Coordinates: metres in the main facet's frame (x along from a0, y up from b0, z out of
+one atlas (webmesh_atlas); the side facets' images are matched to the main facet's exposure (webmesh_exposure) and
+floor and mats in front of the wall are left out (webmesh_floor). Coordinates: metres in the main facet's frame (x along from a0, y up from b0, z out of
 the wall). Loads with three.js r128 GLTFLoader.
 """
 
@@ -13,7 +14,7 @@ import cv2
 import numpy as np
 import open3d as o3d
 
-from . import facets as facet_model, webmesh_atlas, webmesh_gltf
+from . import facets as facet_model, webmesh_atlas, webmesh_exposure, webmesh_gltf
 from .webmesh_facets import owners
 
 SMALL_PIECE = 100  # side-facet fragments with fewer triangles are dropped
@@ -93,6 +94,7 @@ def run(out: Path, wall_model: Path, triangles: int = 780000, texture_px: int = 
     mesh = mesh.simplify_quadric_decimation(triangles)
     mesh.remove_unreferenced_vertices()
     owner = without_crumbs(mesh, owners(*arrays(mesh), facets))
+    images, gains = webmesh_exposure.match(images, facets, *arrays(mesh), owner)
     atlas, charts, others = webmesh_atlas.build(images, texture_px)
     x, y, w, h = charts[0]
     quality = write_texture(dst / "mesh-texture.jpg", atlas, atlas[y:y + h, x:x + w], max_main_texture_bytes)
@@ -101,5 +103,6 @@ def run(out: Path, wall_model: Path, triangles: int = 780000, texture_px: int = 
     (dst / "mesh.gltf.json").write_text(json.dumps(doc, separators=(",", ":")))
     return {"triangles": len(idx), "vertices": len(pos), "texture_px": list(atlas.shape[1::-1]),
             "jpeg_quality": quality, "side_facet_sampling": others,
+            "facet_gains_bgr": {f.fid: gains[i].tolist() for i, f in enumerate(facets)},
             "facet_triangles": {f.fid: int((owner == i).sum()) for i, f in enumerate(facets)},
             "mb": round(sum(p.stat().st_size for p in dst.iterdir()) / 2 ** 20, 2)}
