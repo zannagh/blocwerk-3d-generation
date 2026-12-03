@@ -13,8 +13,9 @@ from pathlib import Path
 
 import cv2
 
-from . import filters, heightmap
+from . import filters, heightmap, patch
 from .detection import Detection
+from .fuse import fuse_outlines
 from .locate import lift
 from .outlines import add_outlines
 
@@ -28,9 +29,13 @@ def refine(hm, dets, cameras=None, facet=None, rules=None, image=None):
     return add_outlines(hm, filters.apply(hm, placed, rules), rules.outline_min_mm2, image)
 
 
-def facet_of(model_json: Path, fid: str) -> dict:
+def model_of(model_json: Path) -> dict:
     doc = json.loads(Path(model_json).read_text())
-    doc = json.loads(doc["Json"]) if "Json" in doc else doc
+    return json.loads(doc["Json"]) if "Json" in doc else doc
+
+
+def facet_of(model_json: Path, fid: str) -> dict:
+    doc = model_of(model_json)
     facets = [f for s in doc["segments"] for f in s["facets"]]
     found = next((f for f in facets if str(f["id"]) == fid), None)
     if found is None:
@@ -98,13 +103,25 @@ def arguments() -> argparse.ArgumentParser:
                    help="instead keep holds whose best confidences, summed over the images, reach S (off: 0)")
     p.add_argument("--weight", type=weight, action="append", default=[], metavar="NAME=FACTOR",
                    help="count the image NAME this much in that sum (default 1; repeatable)")
+    p.add_argument("--image-outlines", type=Path, metavar="FILE",
+                   help='outlines traced in the image, {id: {"outlineMm", "sure"}}: fused with the 3D shape')
+    p.add_argument("--patches", type=Path, metavar="FILE", help="also write a compact 3D patch per hold (needs --scan-id)")
+    p.add_argument("--scan-id", help="the scan's id, stored with the patches")
     return p
+
+
+def write_patches(args, hm, kept, facet) -> None:
+    world = model_of(args.model).get("world") or {}
+    up = world.get("up") if world.get("gravityKnown") else None
+    args.patches.write_text(json.dumps(patch.document(hm, kept, facet, args.scan_id, up), separators=(",", ":"), allow_nan=False))
 
 
 def main(argv=None):
     p = arguments()
     args = p.parse_args(argv)
     rules = rules_from(args, p)
+    if args.patches and not args.scan_id:
+        p.error("--patches needs --scan-id")
     facet = facet_of(args.model, args.facet)
     e = facet["extentMm"]
     hm = heightmap.load(args.pipeline / "ortho" / f"height-{args.facet}.png", e["aMin"], e["bMax"])
@@ -114,6 +131,10 @@ def main(argv=None):
     dets = usable(dets, cameras)
     image = facet_image(args.pipeline / "ortho", args.facet, hm) if args.colour else None
     kept = refine(hm, dets, cameras, facet, rules, image)
+    if args.image_outlines:
+        fuse_outlines(hm, kept, json.loads(args.image_outlines.read_text()))
+    if args.patches:
+        write_patches(args, hm, kept, facet)
     args.out.write_text(json.dumps({"version": 1, "facet": args.facet, "holds": [row(d) for d in kept]}))
     print(f"{len(dets)} detections -> {len(kept)} holds, {sum(d.outline is not None for d in kept)} with outline")
 
