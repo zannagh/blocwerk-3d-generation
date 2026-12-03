@@ -4,7 +4,7 @@ Effective resolution (px per mm on the surface) = nominal (f / distance * sqrt(c
 * 1.5 px / max(1.5 px, total blur), total blur = hypot(motion blur, defocus). Defocus follows a
 thin-lens model fitted on scan 1's marker edges: 6.6 px * |1/d - 1/d_focus| (d in m). With
 autofocus (lens position changes) the focus distance is the frame's centre LiDAR depth; with a
-locked lens it is `locked_focus_m`.
+locked lens, or without LiDAR, it is `locked_focus_m`.
 """
 
 import json
@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 import open3d as o3d
 
+from .lidar_check import LidarDepths, carve, overrule
 from .package import ScanPackage
 
 DEFOCUS_PX_DIOPTRE = 6.6
@@ -75,7 +76,7 @@ def load_views(package: ScanPackage, out: Path, locked_focus_m: float = 1.95) ->
                    [0, poses[f]["intrinsics"]["fy"], poses[f]["intrinsics"]["cy"]], [0, 0, 1]] for f in frames])
     lens = package.lens_position()
     autofocus = np.nanstd(lens) > 0.01
-    focus = centre_depths(package, frames) if autofocus else np.full(len(frames), locked_focus_m)
+    focus = centre_depths(package, frames) if autofocus and package.depth_entries() else np.full(len(frames), locked_focus_m)
     return Views(frames, c2w, np.linalg.inv(c2w), K, np.array([rows[f]["blur_px"] for f in frames]), focus,
                  [out / "keyframes" / "images" / rows[f]["image"] for f in frames], package.size,
                  dist.get("k1", 0.0), dist.get("k2", 0.0))
@@ -94,11 +95,42 @@ def centre_depths(package: ScanPackage, frames: np.ndarray) -> np.ndarray:
     return out
 
 
+def frame_projector(out: Path, size: tuple):
+    """project(frame, X) -> (u, v, z) for any video frame, with the refined poses in poses.json."""
+    with open(out / "poses.json") as handle:
+        doc = json.load(handle)
+    poses, dist = doc["frames"], doc.get("distortion", {})
+
+    def project(frame, X):
+        p = poses[frame]
+        c2w, k = np.array(p["pose"]).reshape(4, 4).T[None], p["intrinsics"]
+        K = np.array([[[k["fx"], 0, k["cx"]], [0, k["fy"], k["cy"]], [0, 0, 1]]])
+        one = Views(np.array([frame]), c2w, np.linalg.inv(c2w), K, np.zeros(1), np.ones(1), [None], size,
+                    dist.get("k1", 0.0), dist.get("k2", 0.0))
+        return one.project(0, X)[:3]
+    return project
+
+
+def open_scene(package: ScanPackage, out: Path, mesh: o3d.geometry.TriangleMesh, step: int = 3):
+    """(views, occlusion) for texturing; the mesh loses the parts the LiDAR looks straight through
+    (every `step`-th depth map is asked). Without depth maps the mesh alone decides what is visible."""
+    if not package.depth_entries():
+        views = load_views(package, out)
+        return views, DepthRenders(views, mesh)
+    lidar = LidarDepths(package)
+    carving = LidarDepths(package, capacity=1)
+    share = carve(mesh, [int(f) for f in lidar.frames[::step]], carving, frame_projector(out, package.size))
+    print(f"carved {share:.4f} of the mesh vertices", flush=True)
+    views = load_views(package, out)
+    return views, DepthRenders(views, mesh, lidar=lidar)
+
+
 class DepthRenders:
     """Distance from each view's camera to the first surface hit, at 1/DEPTH_SCALE resolution."""
 
-    def __init__(self, views: Views, mesh: o3d.geometry.TriangleMesh, capacity: int = 400):
-        self.views = views
+    def __init__(self, views: Views, mesh: o3d.geometry.TriangleMesh, capacity: int = 400,
+                 lidar: LidarDepths | None = None):
+        self.views, self.lidar = views, lidar
         self.scene = o3d.t.geometry.RaycastingScene()
         self.scene.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(mesh))
         self.cache = OrderedDict()
@@ -131,12 +163,16 @@ class DepthRenders:
             self.cache.popitem(last=False)
         return t
 
-    def visible(self, j: int, u: np.ndarray, v: np.ndarray, dist: np.ndarray) -> np.ndarray:
+    def visible(self, j: int, u: np.ndarray, v: np.ndarray, dist: np.ndarray, z: np.ndarray | None = None) -> np.ndarray:
         t = self.get(j)
         h, w = t.shape
         iu = np.clip((u / DEPTH_SCALE).astype(int), 0, w - 1)
         iv = np.clip((v / DEPTH_SCALE).astype(int), 0, h - 1)
-        return dist <= t[iv, iu] + 0.015 + 0.01 * dist + self.extra
+        hit = t[iv, iu]
+        ok = dist <= hit + 0.015 + 0.01 * dist + self.extra
+        if self.lidar is None or z is None or self.extra:
+            return ok
+        return overrule(ok, dist - hit, z, *self.lidar.sample(int(self.views.frames[j]), u, v))
 
 
 class ImageCache:

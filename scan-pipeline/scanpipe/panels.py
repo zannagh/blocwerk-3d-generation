@@ -20,13 +20,15 @@ import numpy as np
 import open3d as o3d
 
 from . import facets as facet_model
-from .ortho_labels import gains, label
+from .ortho_labels import fill_empty_cells, gains, label
 from .ortho_render import render
-from .ortho_views import DepthRenders, ImageCache, load_views
+from .ortho_views import ImageCache, open_scene
+from .surface_layers import cast, cast_past_thin, thin_in_front
 
 W, H, HFOV = 4032, 3024, 69.0
 EYE, NEAR, WIDE, MAX_PITCH = 1.55, 3.0, 4.5, 10.0
 UP = np.array([0.0, 1.0, 0.0])
+THIN_STEP, THIN_M = 16, 0.30  # px per cell of the thin-things map; their largest width on the wall (m)
 
 
 @dataclass
@@ -42,21 +44,33 @@ class CameraGrid:
     flat: bool = False
     last_hit: object = None
     facet: object = None
+    thin: object = None  # (map, distance behind), built on first use
 
     @property
     def ref_centre(self):
         return self.C
 
-    def surface(self, x, y):
+    def rays(self, x, y):
         d = np.stack([(x + 0.5 - self.w / 2) / self.f, (y + 0.5 - self.h / 2) / self.f, np.ones_like(x)], -1)
-        d = (d / np.linalg.norm(d, axis=-1, keepdims=True)) @ self.Rw
-        rays = np.concatenate([np.broadcast_to(self.C, d.shape), d], -1).astype(np.float32)
-        hit = self.scene.cast_rays(o3d.core.Tensor(rays.reshape(-1, 6)))
-        t = hit["t_hit"].numpy().reshape(d.shape[:-1])
-        nrm = hit["primitive_normals"].numpy().reshape(d.shape)
+        return (d / np.linalg.norm(d, axis=-1, keepdims=True)) @ self.Rw
+
+    def thin_map(self):
+        """Coarse map of ropes and poles in front of the wall, and the distance behind them."""
+        if self.thin is None:
+            xs, ys = np.meshgrid(np.arange(THIN_STEP / 2, self.w, THIN_STEP), np.arange(THIN_STEP / 2, self.h, THIN_STEP))
+            t, _ = cast(self.scene, self.C, self.rays(xs, ys))
+            self.thin = thin_in_front(t, max(int(THIN_M / self.g / THIN_STEP), 3))
+        return self.thin
+
+    def surface(self, x, y):
+        d = self.rays(x, y)
+        thin, behind = self.thin_map()
+        r = np.clip((y // THIN_STEP).astype(int), 0, thin.shape[0] - 1)
+        c = np.clip((x // THIN_STEP).astype(int), 0, thin.shape[1] - 1)
+        t, nrm = cast_past_thin(self.scene, self.C, d, thin[r, c], behind[r, c])
         nrm = np.where((np.einsum("...i,...i->...", nrm, d) > 0)[..., None], -nrm, nrm)
         ok = np.isfinite(t)
-        X = np.where(ok[..., None], self.C + t[..., None] * d, np.nan)
+        X = np.where(ok[..., None], self.C + np.where(ok, t, 0)[..., None] * d, np.nan)
         return X, nrm, np.zeros(d.shape[:-1], np.float32)
 
 
@@ -94,21 +108,10 @@ def layout(facets, floor_y):
     return result, out
 
 
-def fill_empty_cells(topv: np.ndarray) -> np.ndarray:
-    """Cells without any scored view take the view order of the nearest cell that has one; render()
-    then still checks visibility per pixel and falls back if needed."""
-    from scipy.ndimage import distance_transform_edt
-    empty = topv[..., 0] < 0
-    if not empty.any() or empty.all():
-        return topv
-    _, (iy, ix) = distance_transform_edt(empty, return_indices=True)
-    return topv[iy, ix]
-
-
 def render_camera(grid: CameraGrid, views, depth, cache, small) -> np.ndarray:
     """The keyframe texture seen through a virtual camera (black where no view sees the surface)."""
     topv, _, samples = label(views, depth, grid, candidates=np.arange(len(views.frames)))
-    topv = fill_empty_cells(topv)
+    topv = fill_empty_cells(topv, reach=np.inf)
     gain = gains(views, depth, grid, topv, samples, small)
     canvas = np.zeros((grid.h, grid.w, 3), np.uint8)
     render(grid, views, depth, cache, topv, gain, canvas)
@@ -191,8 +194,7 @@ def run(package, out: Path, wall_model: Path, size=(W, H), use_photos: bool = Fa
     facets = facet_model.transform(model_facets, M)
     mesh = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
     floor_y = float(np.percentile(np.asarray(mesh.vertices)[:, 1], 1))
-    views = load_views(package, out)
-    depth = DepthRenders(views, mesh)
+    views, depth = open_scene(package, out, mesh)
     ps = PanelScene(views, depth, (ImageCache(views, 24), ImageCache(views, 2000, reduce=8)),
                     photo_layers(out, depth.scene, use_photos), model_facets, M, out)
     f = (w / 2) / np.tan(np.radians(HFOV / 2))

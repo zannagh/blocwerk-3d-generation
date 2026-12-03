@@ -56,7 +56,7 @@ def sample_view(views, depth, cache, j, X, nrm, gain, warped):
     cos = np.einsum("...i,...i->...", to_cam, nrm) / np.maximum(dist, 1e-6)
     inside = (z > 0.15) & (u > 2) & (u < W - 3) & (v > 2) & (v < H - 3)
     ok = inside & (cos > np.cos(np.radians(80)))
-    ok[ok] = depth.visible(j, u[ok], v[ok], dist[ok])
+    ok[ok] = depth.visible(j, u[ok], v[ok], dist[ok], z[ok])
     img = cv2.remap(cache.get(j), u.astype(np.float32), v.astype(np.float32), cv2.INTER_LINEAR,
                     borderMode=cv2.BORDER_REPLICATE)
     if gain != 1.0:
