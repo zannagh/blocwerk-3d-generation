@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from .webmesh_floor import floor_triangles
+
 MARGIN = 0.02  # m beyond a facet's extent
 BEHIND = -0.05
 MAIN_FRONT, SIDE_FRONT = 0.40, 0.25  # m in front of the plane; side facets have no volumes, but mats nearby
@@ -34,4 +36,5 @@ def owners(vertices, triangles, facets) -> np.ndarray:
     owner = np.where(np.isfinite(best), nearest, -1)
     main = np.isfinite(d[0]) & ~((nearest != 0) & (best < OWN_PLY))
     owner[main] = 0
+    owner[floor_triangles(vertices, triangles, facets)] = -1
     return owner
