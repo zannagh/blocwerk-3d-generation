@@ -1,0 +1,99 @@
+import json
+
+import cv2
+import numpy as np
+import pytest
+
+from scanpipe.holds import heightmap, refine
+from scanpipe.holds.detection import Detection
+from scanpipe.holds.fuse import fuse_outlines
+
+CELL = 2.0
+
+
+def wall(boxes):
+    """An 800 x 800 mm wall with 30 mm high boxes (a, b, half)."""
+    yy, xx = np.mgrid[0:400, 0:400]
+    a, b, h = (xx + 0.5) * CELL, 800 - (yy + 0.5) * CELL, np.zeros((400, 400), np.float32)
+    for ca, cb, half in boxes:
+        h[(abs(a - ca) <= half) & (abs(b - cb) <= half)] = 30
+    return heightmap.from_heights(h, 0.0, 800.0, CELL)
+
+
+def square(a, b, half):
+    return [[a - half, b - half], [a + half, b - half], [a + half, b + half], [a - half, b + half]]
+
+
+def det(a, b, half, name="h"):
+    return Detection(id=name, a=a, b=b, half=half, conf=1.0)
+
+
+def area(ring):
+    return cv2.contourArea(np.array(ring, np.float32))
+
+
+def fuse(hm, dets, outlines):
+    fuse_outlines(hm, dets, {k: {"outlineMm": o, "sure": s} for k, (o, s) in outlines.items()})
+
+
+def test_a_good_image_outline_stays():
+    d = det(400, 400, 40)
+    fuse(wall([(400, 400, 40)]), [d], {"h": (square(400, 400, 40), True)})
+    assert area(d.outline) == pytest.approx(6400, rel=0.12)
+
+
+def test_an_image_outline_that_leaks_is_cut_back():
+    d = det(400, 400, 40)
+    fuse(wall([(400, 400, 40)]), [d], {"h": (square(400, 400, 110), True)})
+    assert area(d.outline) < 2.1 * 6400
+
+
+def test_the_3d_shape_replaces_a_guess():
+    d = det(400, 400, 40)
+    fuse(wall([(400, 400, 40)]), [d], {"h": (square(400, 400, 12), False)})
+    assert area(d.outline) == pytest.approx(6400, rel=0.2)
+
+
+def test_the_neighbour_is_left_out():
+    ds = [det(360, 400, 38, "l"), det(440, 400, 38, "r")]
+    fuse(wall([(360, 400, 36), (440, 400, 36)]), ds, {"l": (square(380, 400, 60), True)})
+    assert max(a for a, _ in ds[0].outline) < 415
+
+
+def test_no_surface_keeps_the_image_outline():
+    d = det(400, 400, 40)
+    fuse(wall([]), [d], {"h": (square(400, 400, 40), True)})
+    assert d.outline == square(400, 400, 40)
+
+
+def test_a_detection_without_image_outline_is_untouched():
+    d = det(400, 400, 40)
+    d.outline = square(400, 400, 5)
+    fuse(wall([(400, 400, 40)]), [d], {})
+    assert d.outline == square(400, 400, 5)
+
+
+def files(tmp_path):
+    (tmp_path / "ortho").mkdir()
+    h = np.full((800, 800), 500, np.uint16)
+    h[320:480, 320:480] = 800
+    cv2.imwrite(str(tmp_path / "ortho" / "height-0.png"), h)
+    facet = {"id": "0", "origin": [0, 0, 0], "u": [1, 0, 0], "v": [0, 0, 1], "extentMm": {"aMin": 0, "bMax": 400}}
+    model = {"world": {"up": [0, 0, 1], "gravityKnown": True}, "segments": [{"facets": [facet]}]}
+    (tmp_path / "model.json").write_text(json.dumps(model))
+    (tmp_path / "dets.json").write_text(json.dumps([{"id": "h", "a": 200, "b": 200, "half": 40, "conf": 0.9}]))
+    (tmp_path / "img.json").write_text(json.dumps({"h": {"outlineMm": square(200, 200, 40), "sure": True}}))
+    return [str(tmp_path), str(tmp_path / "model.json"), str(tmp_path / "dets.json"), "--facet", "0", "--out", str(tmp_path / "o.json")]
+
+
+def test_command_writes_fused_outlines_and_patches(tmp_path):
+    out = tmp_path / "p.json"
+    refine.main([*files(tmp_path), "--image-outlines", str(tmp_path / "img.json"), "--patches", str(out), "--scan-id", "s"])
+    doc, holds = json.loads(out.read_text()), json.loads((tmp_path / "o.json").read_text())["holds"]
+    assert doc["scanId"] == "s" and doc["frame"]["up"] == [0, 1, 0]
+    assert doc["holds"][0]["outlineMm"] == holds[0]["outlineMm"]
+
+
+def test_patches_need_a_scan_id(tmp_path):
+    with pytest.raises(SystemExit):
+        refine.main([*files(tmp_path), "--patches", str(tmp_path / "p.json")])

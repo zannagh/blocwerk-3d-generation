@@ -74,6 +74,14 @@ Give each image its own panel name, for example the wall image at two sizes plus
 sum reaches S (two sure images, or three unsure ones). `--weight NAME=FACTOR` counts one image more or less, for example
 a vote taken from many video frames. Use one of `--min-views` and `--min-support`.
 
+`--image-outlines FILE` takes outlines traced in the image, `{id: {"outlineMm": [[a, b], ...], "sure": true}}`, and fuses
+them with the 3D shape: the image outline is kept within 16 mm of the 3D shape and off its neighbours, and smoothed.
+With `"sure": false` (the tracer only guessed) the 3D shape is used. Off by default. On two scans of one wall this was
+about as accurate as the image outline alone, not better.
+
+`--patches FILE --scan-id ID` also writes a compact 3D patch per hold (a 2.5 mm height grid inside its outline plus
+20 mm, and a summary: protrusion, volume, size, mean normal, slopes, data coverage).
+
 ## Output format (stable)
 
 - `poses.json`: `{"schema": "blocwerk-poses/1", "scanId", "convention", "distortion": {"model": "radial", "k1", "k2"}, "stats", "frames": [{"frame", "t", "pose" (16, column-major camera-to-world, ARKit camera axes, ARKit world at LiDAR scale), "intrinsics": {"fx", "fy", "cx", "cy"}, "source": "sfm" | "interpolated"}]}`.
@@ -83,4 +91,5 @@ a vote taken from many video frames. Use one of `--min-views` and `--min-support
 - `panels/panel-<col>-<row>.jpg` + `.facet.png` (model facet index per pixel, 255 = none) and `panels/panels.json`: `{"version": 1, "frame", "panels": {"panel-<col>-<row>": {"col", "row", "width", "height", "params": [f, cx, cy, 0, 0], "R" (9, row-major), "t" (3)}}}` with `x_cam = R X + t`, X in wall-model millimetres, OpenCV camera axes.
 - `photos/photos.json`: per photo the camera in the scan world (`R`, `t` with `x_cam = R X + t` in metres, OpenCV axes; `f`, `cx`, `cy`, `k1`, `k2`, size), registration and marker stats, and the exposure harmonisation; `photos/<name>-compare*.jpg`: photo next to the render from its camera.
 - `web/mesh.gltf.json` + `web/mesh-texture.jpg`: the main wall as a web mesh (500k triangles, ~15 MB, buffer embedded as base64; loads with three.js r128 GLTFLoader), textured with the height-aware orthophoto; facet frame (metres, x along, y up the facet, z out).
+- `--patches`: `{"schema": "blocwerk-hold-patch/1", "scanId", "frame": {"facet", "originMm", "u", "v", "out", "up"}, "marginMm", "holds": [...]}`. `u`, `v`, `out` are the facet's axes in wall-model axes; `up` is the direction against gravity as (a, b, out), or null when unknown. Per hold (null where nothing was seen): `id`, `outlineMm`, `coverage` (share of the outline with data), `sizeMm` (long and short side), `axisDeg` (long side against a), `areaCm2`, `protrusionMm` (98th percentile over the surface around it) and `volumeCm3` (seen part only), `baseMm` (that surface over the facet plane), `meanNormal` (a, b, out), `slopes` (share of the seen grid cells by steepness class `steepDeg` and by the facet direction they face, sector k at k x 45 degrees from +a towards +b; `flat` is the rest), and `grid`: cell (row, col) is facet a = a0 + col x stepMm, b = b1 - row x stepMm; heights are mm over the facet plane, in `unitMm`, `noData` where nothing was seen; encoded row by row as int16 little endian differences to the value before (mod 2^16), zlib, base64. Seen from the front only: no undercuts.
 - `stats.json`: `{"scanId", "stages": {<stage>: {"seconds", "host", "stats"}}, "runtime_s", "hosts"}`.
