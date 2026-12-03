@@ -82,10 +82,11 @@ class ScanPackage:
         return vid, local
 
     def depth_entries(self) -> list[dict]:
-        return self.manifest["depth"]
+        """The LiDAR depth maps; empty for a package recorded without LiDAR."""
+        return self.manifest.get("depth") or []
 
     def depth_frame_indices(self) -> np.ndarray:
-        return np.array([int(re.search(r"f(\d+)", e["file"]).group(1)) for e in self.depth_entries()])
+        return np.array([int(re.search(r"f(\d+)", e["file"]).group(1)) for e in self.depth_entries()], int)
 
     def load_depth(self, entry: dict) -> tuple[np.ndarray, np.ndarray]:
         """Depth in metres (0 = no value) and confidence 0/1/2."""

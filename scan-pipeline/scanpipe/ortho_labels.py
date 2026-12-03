@@ -15,8 +15,13 @@ import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.linalg import lsqr
 
+from .surface_layers import LayerMap, front_layers, pick
+
 CELL = 32
-TOP_K = 6
+TOP_K = 12
+PARTIAL = 0.25  # weight of a view that sees only 1 or 2 of a cell's 4 sample points
+FRONTAL = 4  # power of the incidence cosine where the surface is rough: a hold the mesh lacks shifts least head-on
+FILL_CELLS = 10  # an empty cell borrows the views of a cell at most this far away
 SMOOTH = 0.85
 MAX_INCIDENCE = 72.0
 
@@ -30,6 +35,8 @@ class FacetGrid:
     scene: object
     flat: bool = False
     h_max: float = 0.40
+    layers: object = None  # LayerMap, built on first use
+    last_rough: object = None  # where the last surface() call had no mesh or an inner layer only
     last_hit: object = None  # hit mask of the last surface() call (height maps)
 
     def plane(self, x, y):
@@ -44,16 +51,14 @@ class FacetGrid:
         n = self.facet.n
         if self.flat:
             return P0, np.broadcast_to(n, P0.shape).copy(), np.zeros(P0.shape[:-1], np.float32)
-        import open3d as o3d
-        origin = P0 + n * self.h_max
-        rays = np.concatenate([origin, np.broadcast_to(-n, P0.shape)], -1).astype(np.float32)
-        hit = self.scene.cast_rays(o3d.core.Tensor(rays.reshape(-1, 6)))
-        t = hit["t_hit"].numpy().reshape(P0.shape[:-1])
-        nrm = hit["primitive_normals"].numpy().reshape(P0.shape)
-        # front faces only (steep hold sides included); a back face means the ray started behind a surface
-        ok = np.isfinite(t) & (t < self.h_max + 0.10) & (nrm @ n > -0.05)
+        if self.layers is None:
+            self.layers = LayerMap(self.scene, self.plane, n, self.w, self.h, self.h_max)
+        floating, bridged = self.layers.at(x, y)
+        height, nrm = pick(*front_layers(self.scene, P0, n, self.h_max), floating)
+        ok = np.isfinite(height)
         self.last_hit = ok
-        height = np.where(ok, self.h_max - t, 0.0).astype(np.float32)
+        self.last_rough = floating | ~ok
+        height = np.where(ok, height, bridged).astype(np.float32)
         nrm = np.where(ok[..., None], nrm, n)
         return P0 + height[..., None] * n, nrm, height
 
@@ -69,10 +74,10 @@ def cell_samples(grid: FacetGrid):
     xs = (np.arange(cw)[:, None] * CELL + offs).ravel()
     ys = (np.arange(ch)[:, None] * CELL + offs).ravel()
     X, nrm, _ = grid.surface(*np.meshgrid(xs, ys))
-    return X, nrm, (ch, cw)
+    return X, nrm, getattr(grid, "last_rough", None), (ch, cw)
 
 
-def view_scores(views, depth, j, X, nrm, shape, margin=24, ref_centre=None):
+def view_scores(views, depth, j, X, nrm, shape, margin=24, ref_centre=None, rough=None):
     u, v, z, dist = views.project(j, X)
     W, H = views.size
     to_cam = views.c2w[j, :3, 3] - X
@@ -81,8 +86,10 @@ def view_scores(views, depth, j, X, nrm, shape, margin=24, ref_centre=None):
          (cos > np.cos(np.radians(MAX_INCIDENCE)))
     if not ok.any():
         return None
-    ok[ok] = depth.visible(j, u[ok], v[ok], dist[ok])
+    ok[ok] = depth.visible(j, u[ok], v[ok], dist[ok], z[ok])
     eff = np.where(ok, views.effective(j, dist, cos), 0.0)
+    if rough is not None:
+        eff = np.where(rough, eff * np.clip(cos, 0, 1) ** FRONTAL, eff)
     if ref_centre is not None:  # perspective renders: prefer real views from the virtual camera's direction
         a = X - ref_centre
         cos_dir = np.einsum("...i,...i->...", a, -to_cam) / np.maximum(np.linalg.norm(a, axis=-1) * dist, 1e-9)
@@ -90,7 +97,8 @@ def view_scores(views, depth, j, X, nrm, shape, margin=24, ref_centre=None):
     ch, cw = shape
     e = eff.reshape(ch, 2, cw, 2)
     k = ok.reshape(ch, 2, cw, 2).sum((1, 3))
-    return np.where(k >= 3, e.sum((1, 3)) / np.maximum(k, 1), 0.0).ravel(), u, v, ok
+    score = e.sum((1, 3)) / np.maximum(k, 1) * np.where(k >= 3, 1.0, PARTIAL)
+    return np.where(k >= 1, score, 0.0).ravel(), u, v, ok
 
 
 def candidate_views(views, facet, max_dist=4.0):
@@ -102,12 +110,12 @@ def candidate_views(views, facet, max_dist=4.0):
 
 
 def label(views, depth, grid, candidates=None):
-    X, nrm, shape = cell_samples(grid)
+    X, nrm, rough, shape = cell_samples(grid)
     n = shape[0] * shape[1]
     topv = np.full((n, TOP_K), -1, int)
     tops = np.zeros((n, TOP_K))
     for j in candidate_views(views, grid.facet) if candidates is None else candidates:
-        r = view_scores(views, depth, j, X, nrm, shape, ref_centre=getattr(grid, "ref_centre", None))
+        r = view_scores(views, depth, j, X, nrm, shape, ref_centre=getattr(grid, "ref_centre", None), rough=rough)
         if r is None or not (r[0] > 0).any():
             continue
         s = r[0]
@@ -119,6 +127,17 @@ def label(views, depth, grid, candidates=None):
         topv[upd] = np.take_along_axis(cv, order, 1)
     smooth(topv, tops, shape)
     return topv.reshape(*shape, TOP_K), tops.reshape(*shape, TOP_K), (X, nrm)
+
+
+def fill_empty_cells(topv: np.ndarray, reach: float = FILL_CELLS) -> np.ndarray:
+    """Cells without any scored view take the view order of the nearest cell that has one (at most
+    `reach` cells away); render() then still checks visibility per pixel and falls back if needed."""
+    from scipy.ndimage import distance_transform_edt
+    empty = topv[..., 0] < 0
+    if not empty.any() or empty.all():
+        return topv
+    dist, (iy, ix) = distance_transform_edt(empty, return_indices=True)
+    return np.where((dist <= reach)[..., None], topv[iy, ix], topv)
 
 
 def smooth(topv, tops, shape, iters=4):
@@ -150,7 +169,7 @@ def gains(views, depth, grid, topv, samples, images_small, reduce=8, top=3):
         u, v, z, dist = views.project(j, X)
         W, H = views.size
         ok = (z > 0.15) & (u > 0) & (u < W - 1) & (v > 0) & (v < H - 1)
-        ok[ok] = depth.visible(j, u[ok], v[ok], dist[ok])
+        ok[ok] = depth.visible(j, u[ok], v[ok], dist[ok], z[ok])
         img = cv2.cvtColor(images_small.get(j), cv2.COLOR_BGR2GRAY).astype(np.float32)
         m = cv2.remap(img, (u / reduce).astype(np.float32), (v / reduce).astype(np.float32), cv2.INTER_LINEAR,
                       borderValue=-1)
