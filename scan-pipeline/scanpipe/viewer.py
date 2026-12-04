@@ -60,18 +60,18 @@ def photo_entry(out: Path, name: str, cam, col: int, M, build) -> dict:
              "tile": viewer_tiles.TILE, "fade": FADE}
     done = out / "viewer" / "tiles" / name / "done.json"
     if done.exists():
-        saved = json.loads(done.read_text())
+        saved = json.loads(done.read_text(encoding="utf-8"))
         if {k: saved[k] for k in ("photoSha256", "camera")} == {k: entry[k] for k in ("photoSha256", "camera")}:
             return {**entry, "levels": saved["levels"]}
     entry["levels"] = build(cv2.imread(str(jpg)), cam, done.parent)
-    done.write_text(json.dumps(entry))
+    done.write_text(json.dumps(entry), encoding="utf-8")
     return entry
 
 
 def run(package, out: Path, wall_model: Path) -> dict:
-    doc = json.loads((out / "photos" / "photos.json").read_text())
+    doc = json.loads((out / "photos" / "photos.json").read_text(encoding="utf-8"))
     names = list(doc["photos"])
-    M = np.array(json.load(open(out / "ortho" / "facets-world.json"))["model_to_world"])
+    M = np.array(json.load(open(out / "ortho" / "facets-world.json", encoding="utf-8"))["model_to_world"])
     model_facets = facet_model.load_facets(wall_model)
     main = facet_model.transform(model_facets, M)[0]
     cameras = [PhotoCamera.from_json(doc["photos"][n]["camera"]) for n in names]
@@ -89,6 +89,6 @@ def run(package, out: Path, wall_model: Path) -> dict:
     photos = [photo_entry(out, n, c, col, M, build) for n, c, col in zip(names, cameras, cols)]
     mesh = viewer_mesh.write(out, target / "mesh", model_facets[0])
     result = {"version": 1, "frame": "wall model, millimetres", "photos": photos, "mesh": mesh}
-    (target / "viewer.json").write_text(json.dumps(result, indent=1))
+    (target / "viewer.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     return {"photos": {p["name"]: {k: len(v) for k, v in p["levels"].items()} for p in photos},
             "mesh_pieces": len(mesh["chunks"])}

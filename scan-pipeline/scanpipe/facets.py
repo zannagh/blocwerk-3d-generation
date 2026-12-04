@@ -37,7 +37,7 @@ class Facet:
 
 
 def load_facets(model_json: Path) -> list[Facet]:
-    with open(model_json) as handle:
+    with open(model_json, encoding="utf-8") as handle:
         model = json.loads(json.load(handle)["Json"])
     out = []
     for seg in model["segments"]:

@@ -14,7 +14,7 @@ MAX_VERTICES = 65535
 
 def read_web_mesh(web: Path):
     """(positions in the main facet's frame (m), 16-bit UVs, triangles) of web/mesh.gltf.json."""
-    doc = json.loads((web / "mesh.gltf.json").read_text())
+    doc = json.loads((web / "mesh.gltf.json").read_text(encoding="utf-8"))
     data = base64.b64decode(doc["buffers"][0]["uri"].split(",")[1])
     prim = doc["meshes"][0]["primitives"][0]
 

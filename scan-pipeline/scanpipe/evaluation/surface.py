@@ -73,7 +73,7 @@ def refine(M: np.ndarray, facets, mesh_path: Path) -> np.ndarray:
 
 
 def run(ctx) -> dict:
-    with open(ctx.out / "eval" / "eval-markers.json") as handle:
+    with open(ctx.out / "eval" / "eval-markers.json", encoding="utf-8") as handle:
         M = np.array(json.load(handle)["pipeline_similarity"]["model_to_world"])
     facets = facet_model.load_facets(ctx.gt_model())
     lidar, combined = ctx.out / "surface" / "lidar.ply", ctx.out / "surface" / "mesh.ply"
@@ -82,6 +82,6 @@ def run(ctx) -> dict:
     masks: dict = {}
     result = {"lidar_only": evaluate_mesh(lidar, facets, M, splat, masks),
               "mvs_plus_lidar": evaluate_mesh(combined, facets, M, splat, masks)}
-    with open(ctx.out / "eval" / "eval-surface.json", "w") as handle:
+    with open(ctx.out / "eval" / "eval-surface.json", "w", encoding="utf-8") as handle:
         json.dump(result, handle, indent=1)
     return result

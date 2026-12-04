@@ -48,7 +48,7 @@ def export_model(sparse: Path, M: np.ndarray, keep_frames: set[int], dst: Path) 
 def run(out: Path, runner, max_image_size: int = 1600, max_views: int = 400, iterations: int = 3) -> dict:
     dense = runner.workdir
     key = np.load(out / "keyframe-poses.npz")
-    with open(out / "keyframes" / "keyframes.json") as handle:
+    with open(out / "keyframes" / "keyframes.json", encoding="utf-8") as handle:
         blur_of = {r["frame"]: r["blur_px"] for r in json.load(handle)["keyframes"]}
     frames, c2w = key["frames"], key["c2w"]
     views = choose_views(frames, c2w, np.array([blur_of[int(f)] for f in frames]), min_move=0.14, min_turn=10.0,

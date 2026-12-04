@@ -66,7 +66,7 @@ def split(mesh, facets, owner, charts, atlas_shape):
 
 def textured_facets(out: Path, wall_model: Path):
     """(facets in the scan world, their orthophotos): the main facet first, those without an image left out."""
-    M = np.array(json.load(open(out / "ortho" / "facets-world.json"))["model_to_world"])
+    M = np.array(json.load(open(out / "ortho" / "facets-world.json", encoding="utf-8"))["model_to_world"])
     pairs = []
     for f in facet_model.transform(facet_model.load_facets(wall_model), M):
         image = cv2.imread(str(out / "ortho" / f"facet-{f.fid}.jpg"))
@@ -105,7 +105,7 @@ def run(out: Path, wall_model: Path, triangles: int = 780000, texture_px: int = 
     quality = write_texture(dst / "mesh-texture.jpg", atlas, atlas[y:y + h, x:x + w], max_main_texture_bytes)
     pos, uv, idx = split(mesh, facets, owner, charts, atlas.shape)
     doc = webmesh_gltf.document(pos, uv, idx, "mesh-texture.jpg")
-    (dst / "mesh.gltf.json").write_text(json.dumps(doc, separators=(",", ":")))
+    (dst / "mesh.gltf.json").write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
     return {"triangles": len(idx), "vertices": len(pos), "texture_px": list(atlas.shape[1::-1]),
             "jpeg_quality": quality, "side_facet_sampling": others,
             "floor_filter": state, "floor_removed_m2": removed,

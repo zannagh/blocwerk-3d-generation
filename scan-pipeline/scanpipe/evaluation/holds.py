@@ -31,7 +31,7 @@ def read_spz_positions(path: Path) -> tuple[np.ndarray, np.ndarray]:
 
 def splat_points(root: Path) -> np.ndarray:
     """Opaque splat centres in model metres (x along, y into the wall, z up)."""
-    entry = json.load(open(root / "splat.json"))[0]
+    entry = json.load(open(root / "splat.json", encoding="utf-8"))[0]
     frame = json.loads(entry["FrameJson"])
     positions, alpha = read_spz_positions(root / "files" / entry["StoredPath"])
     matrix = np.array(frame["toWorldMm"])
