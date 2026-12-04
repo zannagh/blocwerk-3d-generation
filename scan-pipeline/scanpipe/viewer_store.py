@@ -12,6 +12,7 @@ from pathlib import Path
 
 VERSION = 1  # raise when the tiles' making changes
 SOURCES = ("surface/mesh.ply", "poses.json", "keyframes/keyframes.json", "ortho/facets-world.json")
+WEB = ("web/mesh.gltf.json", "web/mesh-texture.jpg")  # cut into pieces on every run; the tiles do not use them
 
 
 def file_digest(path: Path) -> str:
@@ -24,8 +25,31 @@ def file_digest(path: Path) -> str:
 
 def stamps(out: Path, wall_model: Path) -> dict:
     """What every photo's tiles are rendered from, besides the photo and its camera."""
-    found = {name: file_digest(out / name) for name in SOURCES if (out / name).exists()}
-    return {"version": VERSION, "wallModel": file_digest(wall_model), **found}
+    return {"version": VERSION, "wallModel": file_digest(wall_model), **digests(out, SOURCES)}
+
+
+def digests(out: Path, names) -> dict:
+    return {name: file_digest(out / name) for name in names if (out / name).exists()}
+
+
+def filled(path: Path) -> bool:
+    return path.is_file() and path.stat().st_size > 0
+
+
+def tile_files(folder: Path, levels: dict) -> list[Path]:
+    return [folder / f"x{level}" / f"{name}.webp" for level, names in levels.items() for name in names]
+
+
+def complete(viewer: Path) -> bool:
+    """Whether viewer.json is there and so is every file it lists."""
+    try:
+        doc = json.loads((viewer / "viewer.json").read_text(encoding="utf-8"))
+        files = [viewer / doc["mesh"]["texture"], *(viewer / c["file"] for c in doc["mesh"]["chunks"])]
+        for photo in doc["photos"]:
+            files += tile_files(viewer / "tiles" / photo["name"], photo["levels"])
+        return all(filled(f) for f in files)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
 
 
 def write_json(path: Path, doc, **kwargs) -> None:
@@ -42,8 +66,7 @@ def saved_levels(folder: Path, key: dict):
         if done["key"] != key:
             return None
         levels = done["levels"]
-        present = all((folder / f"x{level}" / f"{name}.webp").is_file() for level, names in levels.items() for name in names)
-        return levels if present else None
+        return levels if all(filled(f) for f in tile_files(folder, levels)) else None
     except (OSError, ValueError, KeyError, AttributeError):
         return None
 
