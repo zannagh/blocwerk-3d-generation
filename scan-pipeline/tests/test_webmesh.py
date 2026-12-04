@@ -5,6 +5,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import open3d as o3d
+import pytest
 
 from scanpipe import webmesh, webmesh_atlas
 from scanpipe.facets import Facet
@@ -112,14 +113,16 @@ def expected(fid, p):
     return (along, down, 30) if fid == "0" else (220, down, along)
 
 
-def written(tmp_path):
-    """webmesh.run on the textured corner: (positions, atlas colour at each vertex)."""
+def written(tmp_path, size=1.0):
+    """webmesh.run on the textured corner: (positions, atlas colour at each vertex). `size`: the placement's scale
+    (the scan world is the model times size)."""
     (tmp_path / "ortho").mkdir()
     (tmp_path / "surface").mkdir()
-    (tmp_path / "ortho" / "facets-world.json").write_text(json.dumps({"model_to_world": np.eye(4).tolist()}))
+    M = np.diag([size, size, size, 1.0])
+    (tmp_path / "ortho" / "facets-world.json").write_text(json.dumps({"model_to_world": M.tolist()}))
     for fid in ("0", "1"):
         cv2.imwrite(str(tmp_path / "ortho" / f"facet-{fid}.jpg"), picture(fid), [cv2.IMWRITE_JPEG_QUALITY, 98])
-    o3d.io.write_triangle_mesh(str(tmp_path / "surface" / "mesh.ply"), corner_mesh())
+    o3d.io.write_triangle_mesh(str(tmp_path / "surface" / "mesh.ply"), corner_mesh().scale(size, np.zeros(3)))
     facets = [{"id": f.fid, "origin": (f.origin * 1000).tolist(), "u": f.u.tolist(), "v": f.v.tolist(),
                "extentMm": {"aMin": 0, "aMax": 1000, "bMin": 0, "bMax": 1000}} for f in (MAIN, SIDE)]
     (tmp_path / "model.json").write_text(json.dumps({"Json": json.dumps({"segments": [{"name": "w", "facets": facets}]})}))
@@ -134,8 +137,10 @@ def written(tmp_path):
     return pos, atlas[at[:, 1], at[:, 0]].astype(float)
 
 
-def test_positions_are_metres_in_the_main_frame_unmirrored(tmp_path):
-    pos, _ = written(tmp_path)
+@pytest.mark.parametrize("size", [1.0, 1.02])
+def test_positions_are_metres_in_the_main_frame_unmirrored(tmp_path, size):
+    pos, _ = written(tmp_path, size)  # with a scaled placement still model metres
+    assert np.allclose(pos.max(0), (1, 1, 1), atol=0.004)
     assert np.allclose(pos.min(0), (0, 0, 0), atol=0.01) and np.allclose(pos.max(0), (1, 1, 1), atol=0.01)
     on_main, on_side = np.abs(pos[:, 2]) < 0.01, np.abs(pos[:, 0]) < 0.01
     assert (on_main | on_side).all() and on_main.sum() > 20 and on_side.sum() > 20
