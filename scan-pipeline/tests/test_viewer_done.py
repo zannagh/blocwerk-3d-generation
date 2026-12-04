@@ -24,7 +24,7 @@ def scan(tmp_path):
     model.write_text("{}", encoding="utf-8")
     photo = tmp_path / "a.jpg"
     photo.write_bytes(b"photo")
-    return SimpleNamespace(out=out, wall_model=model, photos=[photo]), camera
+    return stages.Context(package=None, out=out, wall_model=model, photos=[photo]), camera
 
 
 def written(out: Path) -> Path:
