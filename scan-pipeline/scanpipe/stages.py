@@ -42,8 +42,15 @@ class Context:
         return "gpu-pc" if self.gpu_pc and name in ("sfm", "dense") else socket.gethostname()
 
     def facet_model(self) -> Path:
-        """The wall model that defines the facets: the given one, else the one found in this scan."""
-        return self.wall_model or self.out / "facets" / "model.json"
+        """The wall model that defines the facets: the one `place` placed, else the given one, else the one found in
+        this scan."""
+        placed = placing.placed(self.out, self.reference)
+        return placed[0] if placed else self.wall_model or self.out / "facets" / "model.json"
+
+    def placement(self) -> Path | None:
+        """The exact placement of facet_model() when there is one; None: ortho fits the given model to the mesh."""
+        placed = placing.placed(self.out, self.reference)
+        return placed[1] if placed else None if self.wall_model else self.out / "facets" / "placement.json"
 
     def gt_model(self) -> Path | None:
         return self.ground_truth / "model.json" if self.ground_truth else None
@@ -55,7 +62,11 @@ def photo_inputs(ctx: Context):
 
 
 def model_input(ctx: Context):
-    """Whether the scan's own facets are used (None with --wall-model); a switch reruns the stages that use them."""
+    """Which facets are used and where they stand (None: --wall-model fitted to the mesh); a change reruns the stages
+    that use them."""
+    placed = placing.placed(ctx.out, ctx.reference)
+    if placed:
+        return {"placed": placing.digest(*placed)}
     return None if ctx.wall_model else "facets found in the scan"
 
 
@@ -166,7 +177,7 @@ def run_place(ctx: Context) -> dict:
 
 @stage("ortho", inputs=model_input)
 def run_ortho(ctx: Context) -> dict:
-    return ortho.run(ctx.package, ctx.out, ctx.facet_model(), found=ctx.wall_model is None)
+    return ortho.run(ctx.package, ctx.out, ctx.facet_model(), placement=ctx.placement())
 
 
 @stage("photos", applies=lambda ctx: bool(ctx.photos), inputs=photo_inputs)

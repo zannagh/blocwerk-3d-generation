@@ -118,14 +118,18 @@ def render_camera(grid: CameraGrid, views, depth, cache, small) -> np.ndarray:
     return canvas
 
 
+def to_model(X: np.ndarray, M: np.ndarray) -> np.ndarray:
+    """Scan world to model metres; a placement may change the size."""
+    return (X - M[:3, 3]) @ np.linalg.inv(M[:3, :3]).T
+
+
 def facet_index(grid: CameraGrid, model_facets, M) -> np.ndarray:
     """Per pixel: index of the model facet the surface point lies on (model order), 255 = none."""
     out = np.full((grid.h, grid.w), 255, np.uint8)
-    R, t = M[:3, :3], M[:3, 3]
     for y0 in range(0, grid.h, 512):
         ys, xs = np.mgrid[y0:min(y0 + 512, grid.h), 0:grid.w].astype(float)
         X, _, _ = grid.surface(xs, ys)
-        Xm = (X - t) @ R  # scan world -> model metres (rigid)
+        Xm = to_model(X, M)
         best = np.full(X.shape[:-1], 0.45)
         for i, f in enumerate(model_facets):
             a, b, n = f.to_abn(Xm)
@@ -136,9 +140,11 @@ def facet_index(grid: CameraGrid, model_facets, M) -> np.ndarray:
 
 
 def pose_entry(col, row, Rw, C, f, M, w=W, h=H):
-    """The app's panel pose: x_cam = R X + t with X in wall-model millimetres."""
-    R = Rw @ M[:3, :3]
-    t = 1000.0 * Rw @ (M[:3, 3] - C)
+    """The app's panel pose: x_cam = R X + t with X in wall-model millimetres. A placement that changes the size by s
+    gives the same picture with camera space divided by s, so R stays a rotation."""
+    s = float(np.cbrt(np.linalg.det(M[:3, :3])))
+    R = Rw @ M[:3, :3] / s
+    t = 1000.0 * Rw @ (M[:3, 3] - C) / s
     return {"col": col, "row": row, "width": w, "height": h, "params": [round(f, 3), w / 2, h / 2, 0, 0],
             "R": R.ravel().round(9).tolist(), "t": t.round(3).tolist(), "observations": 0, "rmsPx": 0, "medianPx": 0}
 
