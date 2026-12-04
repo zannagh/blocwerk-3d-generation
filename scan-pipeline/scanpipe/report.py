@@ -96,7 +96,7 @@ def run(ctx) -> dict:
         stats = load_stats(out)
         g = stats.get("ortho", {}).get("stats", {}).get("mm_per_px", 0.5) / 1000
         before_after(ortho, main.fid, top_relief_windows(height, 0.004), g, renders)
-    web = webmesh.run(out, ctx.wall_model) if fit_path.exists() and ctx.wall_model else None
+    web = webmesh.run(out, ctx.wall_model, remove_floor=ctx.remove_floor) if fit_path.exists() and ctx.wall_model else None
     stats = load_stats(out)
     doc = {"scanId": ctx.package.scan_id, "stages": stats,
            "runtime_s": {k: v["seconds"] for k, v in stats.items()},
