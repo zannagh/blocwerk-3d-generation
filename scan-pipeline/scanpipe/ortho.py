@@ -88,20 +88,24 @@ def overview(small: list[np.ndarray]) -> np.ndarray:
     return np.concatenate(row, 1)
 
 
-def place_facets(package, out: Path, wall_model: Path, mesh) -> tuple[list, dict]:
+def place_facets(package, out: Path, wall_model: Path, mesh, found: bool = False) -> tuple[list, dict]:
+    """The model's facets in the scan world. A model found in this scan has an exact placement; fitting would move it."""
     model = facet_model.load_facets(wall_model)
-    c2w = np.load(out / "keyframe-poses.npz")["c2w"]
-    M, stats = facet_fit.fit(model, mesh, package.manifest, c2w)
+    if found:
+        placement = json.loads((out / "facets" / "placement.json").read_text(encoding="utf-8"))
+        M, stats = np.array(placement["model_to_world"]), {"placement": "found in this scan"}
+    else:
+        M, stats = facet_fit.fit(model, mesh, package.manifest, np.load(out / "keyframe-poses.npz")["c2w"])
     with open(out / "ortho" / "facets-world.json", "w", encoding="utf-8") as handle:
         json.dump({"model_to_world": M.tolist(), **stats}, handle, indent=1)
     return facet_model.transform(model, M), stats
 
 
-def run(package, out: Path, wall_model: Path, g: float = 0.0005) -> dict:
+def run(package, out: Path, wall_model: Path, g: float = 0.0005, found: bool = False) -> dict:
     d = out / "ortho"
     d.mkdir(exist_ok=True)
     mesh = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
-    facets, fit_stats = place_facets(package, out, wall_model, mesh)
+    facets, fit_stats = place_facets(package, out, wall_model, mesh, found)
     views, depth = open_scene(package, out, mesh)
     cache, small = ImageCache(views, 24), ImageCache(views, 2000, reduce=8)
     rows, canvases = [], []

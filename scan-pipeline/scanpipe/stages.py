@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import align, dense, keyframes, ortho, panels, photo_lens, photos, photos_io, report, sfm, surface, viewer, viewer_store
+from .findfacets import run as findfacets
 from .package import ScanPackage
 from .runner import LocalRunner, PcRunner
 
@@ -37,6 +38,10 @@ class Context:
     def host_of(self, name: str) -> str:
         return "gpu-pc" if self.gpu_pc and name in ("sfm", "dense") else socket.gethostname()
 
+    def facet_model(self) -> Path:
+        """The wall model that defines the facets: the given one, else the one found in this scan."""
+        return self.wall_model or self.out / "facets" / "model.json"
+
     def gt_model(self) -> Path | None:
         return self.ground_truth / "model.json" if self.ground_truth else None
 
@@ -46,9 +51,17 @@ def photo_inputs(ctx: Context):
     return photos_io.photo_inputs(ctx.photos) if ctx.photos else None
 
 
+def model_input(ctx: Context):
+    """Whether the scan's own facets are used (None with --wall-model); a switch reruns the stages that use them."""
+    return None if ctx.wall_model else "facets found in the scan"
+
+
 def lens_inputs(ctx: Context):
     """The photo files, and whether the cameras on disk have been refitted: a rerun of `photos` undoes that."""
-    return {"photos": photo_inputs(ctx), "applied": photo_lens.applied(ctx.out)} if ctx.photos else None
+    if not ctx.photos:
+        return None
+    lens = {"photos": photo_inputs(ctx), "applied": photo_lens.applied(ctx.out)}
+    return {**lens, "facets": model_input(ctx)} if model_input(ctx) else lens
 
 
 def camera_inputs(ctx: Context):
@@ -58,9 +71,9 @@ def camera_inputs(ctx: Context):
 
 def viewer_inputs(ctx: Context):
     """The cameras and everything the tiles are rendered from."""
-    if not ctx.photos or not ctx.wall_model or not (ctx.out / "surface" / "mesh.ply").exists():
+    if not ctx.photos or not ctx.facet_model().exists() or not (ctx.out / "surface" / "mesh.ply").exists():
         return None
-    return {**camera_inputs(ctx), "scan": viewer_store.stamps(ctx.out, ctx.wall_model),
+    return {**camera_inputs(ctx), "scan": viewer_store.stamps(ctx.out, ctx.facet_model()),
             "web": viewer_store.digests(ctx.out, viewer_store.WEB)}
 
 
@@ -123,9 +136,20 @@ def run_eval_surface(ctx: Context) -> dict:
     return eval_surface.run(ctx)
 
 
-@stage("ortho", applies=lambda ctx: ctx.wall_model is not None)
+def panel_inputs(ctx: Context):
+    """The photos and the cameras they are rendered from; with found facets also that (a switch reruns panels)."""
+    found = model_input(ctx)
+    return {"facets": found, "cameras": camera_inputs(ctx)} if found else camera_inputs(ctx)
+
+
+@stage("facets", applies=lambda ctx: ctx.wall_model is None)
+def run_facets(ctx: Context) -> dict:
+    return findfacets.run(ctx.out)
+
+
+@stage("ortho", inputs=model_input)
 def run_ortho(ctx: Context) -> dict:
-    return ortho.run(ctx.package, ctx.out, ctx.wall_model)
+    return ortho.run(ctx.package, ctx.out, ctx.facet_model(), found=ctx.wall_model is None)
 
 
 @stage("photos", applies=lambda ctx: bool(ctx.photos), inputs=photo_inputs)
@@ -133,23 +157,23 @@ def run_photos(ctx: Context) -> dict:
     return photos.run(ctx.package, ctx.out, ctx.photos, ctx.ground_truth)
 
 
-@stage("photo-lens", applies=lambda ctx: bool(ctx.photos) and ctx.wall_model is not None, inputs=lens_inputs)
+@stage("photo-lens", applies=lambda ctx: bool(ctx.photos), inputs=lens_inputs)
 def run_photo_lens(ctx: Context) -> dict:
-    return photo_lens.run(ctx.out, ctx.wall_model)
+    return photo_lens.run(ctx.out, ctx.facet_model())
 
 
-@stage("panels", applies=lambda ctx: ctx.wall_model is not None, inputs=camera_inputs)
+@stage("panels", inputs=panel_inputs)
 def run_panels(ctx: Context) -> dict:
-    return panels.run(ctx.package, ctx.out, ctx.wall_model, use_photos=bool(ctx.photos))
+    return panels.run(ctx.package, ctx.out, ctx.facet_model(), use_photos=bool(ctx.photos))
 
 
-@stage("report")
+@stage("report", inputs=model_input)
 def run_report(ctx: Context) -> dict:
     return report.run(ctx)
 
 
-@stage("viewer", applies=lambda ctx: bool(ctx.photos) and ctx.wall_model is not None, inputs=viewer_inputs,
+@stage("viewer", applies=lambda ctx: bool(ctx.photos), inputs=viewer_inputs,
        intact=lambda ctx: viewer_store.complete(ctx.out / "viewer"))
 def run_viewer(ctx: Context) -> dict:
-    return viewer.run(ctx.package, ctx.out, ctx.wall_model)
+    return viewer.run(ctx.package, ctx.out, ctx.facet_model())
 

@@ -87,16 +87,16 @@ def run(ctx) -> dict:
     for p in sorted(ortho.glob("effres-*.png")):
         save_small(cv2.imread(str(p)), renders / (p.stem + ".jpg"), 800)
     fit_path = ortho / "facets-world.json"
-    if fit_path.exists() and ctx.wall_model:
+    if fit_path.exists():
         M = np.array(json.load(open(fit_path, encoding="utf-8"))["model_to_world"])
-        main = facet_model.transform(facet_model.load_facets(ctx.wall_model), M)[0]
+        main = facet_model.transform(facet_model.load_facets(ctx.facet_model()), M)[0]
         mesh = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
         relief, height = relief_map(mesh, main)
         save_small(relief, renders / "relief-main-facet.jpg")
         stats = load_stats(out)
         g = stats.get("ortho", {}).get("stats", {}).get("mm_per_px", 0.5) / 1000
         before_after(ortho, main.fid, top_relief_windows(height, 0.004), g, renders)
-    web = webmesh.run(out, ctx.wall_model, remove_floor=ctx.remove_floor) if fit_path.exists() and ctx.wall_model else None
+    web = webmesh.run(out, ctx.facet_model(), remove_floor=ctx.remove_floor) if fit_path.exists() else None
     stats = load_stats(out)
     doc = {"scanId": ctx.package.scan_id, "stages": stats,
            "runtime_s": {k: v["seconds"] for k, v in stats.items()},

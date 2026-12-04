@@ -13,8 +13,8 @@ from pathlib import Path
 from . import bench, stages
 from .package import ScanPackage
 
-ORDER = ["keyframes", "sfm", "poses", "eval-poses", "dense", "surface", "eval-surface", "ortho", "photos", "photo-lens",
-         "panels", "report", "viewer"]
+ORDER = ["keyframes", "sfm", "poses", "eval-poses", "dense", "surface", "eval-surface", "facets", "ortho", "photos",
+         "photo-lens", "panels", "report", "viewer"]
 
 
 def parse(argv=None):
@@ -22,7 +22,7 @@ def parse(argv=None):
     p.add_argument("package", type=Path)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--gpu-pc", action="store_true", help="run COLMAP (SfM, MVS) on the GPU PC over ssh")
-    p.add_argument("--wall-model", type=Path, help="wall geometry model.json (facets for the orthophotos)")
+    p.add_argument("--wall-model", type=Path, help="wall geometry model.json; without it the facets stage finds the surfaces in the scan")
     p.add_argument("--ground-truth", type=Path, help="Attic model dir (model.json, splat) for evaluation only")
     p.add_argument("--photos", type=Path, nargs="+", help="still photos of the wall (files or folders; HEIC, JPEG):"
                    " registered, used as colour reference and as photo-view panels")
