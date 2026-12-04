@@ -149,3 +149,17 @@ def test_every_facet_carries_its_own_picture_the_right_way_round(tmp_path):
         assert sel.sum() > 5
         want = np.array([expected(fid, p) for p in pos[sel]])
         assert np.abs(colour[sel] - want).max() < 14
+
+
+def test_triangles_join_vertices_of_one_surface_and_face_out(tmp_path):
+    pos, _ = written(tmp_path)
+    doc = json.loads((tmp_path / "web" / "mesh.gltf.json").read_text())
+    data = base64.b64decode(doc["buffers"][0]["uri"].split(",")[1])
+    view = doc["bufferViews"][2]
+    t = pos[np.frombuffer(data, np.uint32, view["byteLength"] // 4, view["byteOffset"]).reshape(-1, 3)]
+    on_main, on_side = (np.abs(t[..., 2]) < 0.01).all(1), (np.abs(t[..., 0]) < 0.01).all(1)
+    assert (on_main | on_side).all()
+    normal = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    size = np.linalg.norm(normal, axis=1)
+    assert (normal[on_main & ~on_side, 2] > 0.9 * size[on_main & ~on_side]).all()
+    assert (normal[on_side & ~on_main, 0] > 0.9 * size[on_side & ~on_main]).all()

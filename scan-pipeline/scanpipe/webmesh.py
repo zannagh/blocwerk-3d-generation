@@ -97,7 +97,7 @@ def run(out: Path, wall_model: Path, triangles: int = 780000, texture_px: int = 
     mesh = crop(dense, facets)
     mesh = mesh.simplify_quadric_decimation(triangles)
     mesh.remove_unreferenced_vertices()
-    owner = without_crumbs(mesh, owners(*arrays(mesh), facets))
+    owner = without_crumbs(mesh, owners(*arrays(mesh), facets, floor=False))  # the floor went from the dense mesh
     images, gains = webmesh_exposure.match(images, facets, *arrays(mesh), owner)
     atlas, charts, others = webmesh_atlas.build(images, texture_px)
     x, y, w, h = charts[0]
