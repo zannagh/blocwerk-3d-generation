@@ -46,6 +46,16 @@ def photo_inputs(ctx: Context):
     return photos_io.photo_inputs(ctx.photos) if ctx.photos else None
 
 
+def lens_inputs(ctx: Context):
+    """The photo files, and whether the cameras on disk have been refitted: a rerun of `photos` undoes that."""
+    return {"photos": photo_inputs(ctx), "applied": photo_lens.applied(ctx.out)} if ctx.photos else None
+
+
+def camera_inputs(ctx: Context):
+    """The photo files and the cameras they are rendered from."""
+    return {"photos": photo_inputs(ctx), "cameras": photo_lens.cameras_digest(ctx.out)} if ctx.photos else None
+
+
 def stage(name: str, applies=lambda ctx: True, inputs=lambda ctx: None):
     """`inputs(ctx)` is stored in the stage's .done marker; a rerun skips the stage only if it is unchanged."""
     def wrap(fn):
@@ -113,12 +123,12 @@ def run_photos(ctx: Context) -> dict:
     return photos.run(ctx.package, ctx.out, ctx.photos, ctx.ground_truth)
 
 
-@stage("photo-lens", applies=lambda ctx: bool(ctx.photos) and ctx.wall_model is not None, inputs=photo_inputs)
+@stage("photo-lens", applies=lambda ctx: bool(ctx.photos) and ctx.wall_model is not None, inputs=lens_inputs)
 def run_photo_lens(ctx: Context) -> dict:
     return photo_lens.run(ctx.out, ctx.wall_model)
 
 
-@stage("panels", applies=lambda ctx: ctx.wall_model is not None, inputs=photo_inputs)
+@stage("panels", applies=lambda ctx: ctx.wall_model is not None, inputs=camera_inputs)
 def run_panels(ctx: Context) -> dict:
     return panels.run(ctx.package, ctx.out, ctx.wall_model, use_photos=bool(ctx.photos))
 

@@ -4,6 +4,7 @@ looks at the whole frame. A camera is replaced only when the refit is better on 
 (photo_lens_fit); photos/photos.json keeps the registered camera as `camera_registered`.
 """
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from .photo_lens_view import load_textures, render
 
 SCALE = 0.5  # matching runs at half the photo's size
 ROUNDS = 2  # the second round matches the picture predicted by the first round's cameras
+DESIGN_PX = 5.0  # the median per wall face the magnifier needs
 
 
 def matches_of(cam, image, scene, textures):
@@ -49,10 +51,12 @@ def by_facet(sets, owners, cams, textures) -> list[dict]:
 def refine_all(cameras, images, scene, textures):
     """(cameras, verdicts, per-facet errors) after ROUNDS rounds; a round that is rejected ends a photo's changes."""
     verdicts = [[] for _ in cameras]
-    facets = None
+    registered, facets = list(cameras), None
     for _ in range(ROUNDS):
         pairs = [matches_of(c, im, scene, textures) for c, im in zip(cameras, images)]
         sets, owners = [p[0] for p in pairs], [p[1] for p in pairs]
+        for s, who, base in zip(sets, owners, registered):
+            s.faces, s.registered = np.array([textures[i][0].fid for i in who]), base
         result = refine(sets)
         if facets is None:
             facets = by_facet(sets, owners, [c for c, _ in result], textures)
@@ -62,6 +66,23 @@ def refine_all(cameras, images, scene, textures):
         if not any(v["accepted"] for _, v in result):
             break
     return cameras, verdicts, facets
+
+
+def applied(out: Path) -> bool:
+    """Whether every registered photo has been through this stage (the photos stage drops the mark when it reruns)."""
+    path = out / "photos" / "photos.json"
+    if not path.exists():
+        return False
+    return all("lens" in e for e in json.loads(path.read_text(encoding="utf-8"))["photos"].values())
+
+
+def cameras_digest(out: Path) -> str | None:
+    """A fingerprint of the photos' cameras, for the stages that render from them."""
+    path = out / "photos" / "photos.json"
+    if not path.exists():
+        return None
+    doc = json.loads(path.read_text(encoding="utf-8"))["photos"]
+    return hashlib.sha256(json.dumps({n: e["camera"] for n, e in doc.items()}, sort_keys=True).encode()).hexdigest()
 
 
 def run(out: Path, wall_model: Path) -> dict:
@@ -84,7 +105,8 @@ def run(out: Path, wall_model: Path) -> dict:
         entry["camera_registered"] = entry.get("camera_registered", entry["camera"])
         changed = any(v["accepted"] for v in history)
         entry["camera"] = cam.to_json() if changed else entry["camera_registered"]
-        entry["lens"] = {"refined": changed, "rounds": history, "facet_px_old_new_n": rows}
+        over = [f for f, (old, new, _) in rows.items() if (new if changed else old) > DESIGN_PX]
+        entry["lens"] = {"refined": changed, "rounds": history, "facet_px_old_new_n": rows, "faces_over_5px": over}
         result[name] = entry["lens"]
     path.write_text(json.dumps(doc, indent=1))
     return result
