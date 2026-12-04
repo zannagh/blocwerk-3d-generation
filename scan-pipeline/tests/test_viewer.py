@@ -12,9 +12,11 @@ def camera():
     return PhotoCamera(np.eye(3), np.array((0.1, 0.0, 0.0)), 1000.0, 500.0, 400.0, -0.002, 0.0004, 1000, 800)
 
 
-def test_the_model_camera_sees_a_model_point_where_the_scan_camera_sees_it():
+@pytest.mark.parametrize("size", [1.0, 0.994, 1.02])
+def test_the_model_camera_sees_a_model_point_where_the_scan_camera_sees_it(size):
     c, s = np.cos(0.3), np.sin(0.3)
     M = np.array([[c, 0, s, 0.2], [0, 1, 0, -0.1], [-s, 0, c, 3.0], [0, 0, 0, 1]])
+    M[:3, :3] *= size  # a placement may change the size
     X = np.array((250.0, -100.0, 400.0))  # wall-model mm
     cam = camera()
     u, v, _, _ = cam.project((M[:3, :3] @ (X / 1000) + M[:3, 3])[None])
@@ -25,11 +27,14 @@ def test_the_model_camera_sees_a_model_point_where_the_scan_camera_sees_it():
     s_ = 1 + out["k1"] * q + out["k2"] * q * q
     assert abs(out["f"] * s_ * x + out["cx"] - (u[0] + 0.5)) < 0.01
     assert abs(out["f"] * s_ * y + out["cy"] - (v[0] + 0.5)) < 0.01
+    r = np.array(out["r"]).reshape(3, 3)
+    assert np.allclose(r.T @ r, np.eye(3), atol=1e-6)  # the app gets a rotation
 
 
-def test_a_scaled_placement_is_refused():
+@pytest.mark.parametrize("M", [np.diag((1.1, 1.0, 1.0, 1.0)), np.diag((-1.0, 1.0, 1.0, 1.0))])
+def test_a_stretched_or_mirrored_placement_is_refused(M):
     with pytest.raises(RuntimeError):
-        viewer.model_camera(camera(), np.diag((1.1, 1.1, 1.1, 1.0)))
+        viewer.model_camera(camera(), M)
 
 
 def test_the_first_photo_is_column_zero():
