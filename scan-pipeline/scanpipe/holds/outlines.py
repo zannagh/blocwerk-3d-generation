@@ -11,7 +11,7 @@ SEED, REACH = 0.35, 1.35  # shares of the detection's half-size: start area, fur
 FLOOR_MM, FLOOR_SHARE = 4.0, 0.2  # wall ends and hold starts at this relief, or this share of the hold's own
 
 
-def seeds(hm, relief, dets):
+def seeds(hm, relief, dets, floor_mm=FLOOR_MM, floor_share=FLOOR_SHARE, reach=REACH):
     """Watershed markers (1 = wall, i + 2 = detection i; small holds over big ones) and the area holds may take."""
     markers = np.zeros(relief.shape, np.int32)
     allowed = np.zeros(relief.shape, bool)
@@ -23,16 +23,16 @@ def seeds(hm, relief, dets):
             continue
         d, z = distance(win, x, y), relief[win]
         top = np.percentile(z[d < r], 85) if (d < r).any() else 0.0
-        hold = z > max(FLOOR_MM, FLOOR_SHARE * top)
-        allowed[win] |= hold & (d < REACH * r)
+        hold = z > max(floor_mm, floor_share * top)
+        allowed[win] |= hold & (d < reach * r)
         markers[win][(d < max(SEED * r, 2)) & hold] = i + 2
     markers[~allowed] = 1
     return markers, allowed
 
 
-def label_holds(hm, dets) -> np.ndarray:
+def label_holds(hm, dets, floor_mm=FLOOR_MM, floor_share=FLOOR_SHARE, reach=REACH) -> np.ndarray:
     relief = smooth_relief(hm)
-    markers, allowed = seeds(hm, relief, dets)
+    markers, allowed = seeds(hm, relief, dets, floor_mm, floor_share, reach)
     smooth = cv2.GaussianBlur(relief, (0, 0), 1)
     slope = np.hypot(cv2.Sobel(smooth, cv2.CV_32F, 1, 0), cv2.Sobel(smooth, cv2.CV_32F, 0, 1))
     image = cv2.cvtColor(np.clip(slope * 6, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
