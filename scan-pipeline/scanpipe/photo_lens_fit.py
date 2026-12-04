@@ -1,8 +1,9 @@
 """Bounded refinement of photo cameras against 3D-to-pixel matches, accepted only if it also holds on matches the fit
 never saw.
 
-Photos from one lens share f, k1, k2 and the principal point; each keeps its own small pose correction. Matches are
-split into blocks of BLOCK px, alternately fitting and checking, so neighbouring patches do not vouch for each other.
+Each photo gets its own small correction of f, k1, k2, the principal point and the pose: registrations start from
+different lens errors, so one shared correction cannot serve them. Matches are split into blocks of BLOCK px,
+alternately fitting and checking, so neighbouring patches do not vouch for each other.
 """
 
 from dataclasses import dataclass
@@ -42,47 +43,37 @@ def errors(cam: PhotoCamera, points, pixels) -> np.ndarray:
     return np.hypot(u - pixels[:, 0], v - pixels[:, 1])
 
 
-def fit(sets: list[Matches], use: list[np.ndarray]) -> list[PhotoCamera]:
-    """Cameras fitted to the `use` matches of each set; the lens correction is common."""
+def fit(s: Matches, use: np.ndarray) -> PhotoCamera:
+    """The camera fitted to the `use` matches."""
+    limit = np.r_[LENS_LIMIT, POSE_LIMIT]
 
     def residuals(p):
-        out = []
-        for i, (s, sel) in enumerate(zip(sets, use)):
-            cam = apply(s.cam, p[:5], p[5 + 6 * i:11 + 6 * i])
-            u, v, _, _ = cam.project(s.points[sel])
-            out.append(np.clip(np.stack([u, v], 1) - s.pixels[sel], -200, 200).ravel())
-        out.append(p / np.r_[LENS_LIMIT, np.tile(POSE_LIMIT, len(sets))] * 3)  # a weak pull to the old values
-        return np.concatenate(out)
+        u, v, _, _ = apply(s.cam, p[:5], p[5:]).project(s.points[use])
+        off = np.clip(np.stack([u, v], 1) - s.pixels[use], -200, 200).ravel()
+        return np.r_[off, p / limit * 3]  # with a weak pull to the old values
 
-    limit = np.r_[LENS_LIMIT, np.tile(POSE_LIMIT, len(sets))]
     found = least_squares(residuals, np.zeros_like(limit), bounds=(-limit, limit), loss="soft_l1", f_scale=2.0,
                           x_scale=limit / 3).x
-    return [apply(s.cam, found[:5], found[5 + 6 * i:11 + 6 * i]) for i, s in enumerate(sets)]
+    return apply(s.cam, found[:5], found[5:])
 
 
 def summary(e) -> list:
     return np.percentile(e, [50, 90]).round(2).tolist() if len(e) else []
 
 
+def judge(s: Matches) -> tuple[PhotoCamera, dict]:
+    """The camera to use (refined, or the old one) and what the check said."""
+    if len(s.points) < MIN_MATCHES:
+        return s.cam, {"matches": len(s.points), "accepted": False, "why": "too few matches"}
+    sel = s.check_half()
+    old = errors(s.cam, s.points[sel], s.pixels[sel])
+    new = errors(fit(s, ~sel), s.points[sel], s.pixels[sel])
+    better = bool(len(old) and np.median(new) < GAIN * np.median(old)
+                  and np.percentile(new, 90) <= P90_SLACK * np.percentile(old, 90))
+    verdict = {"matches": len(s.points), "accepted": better, "checked_px_p50_p90_old": summary(old),
+               "checked_px_p50_p90_new": summary(new)}
+    return (fit(s, np.ones(len(s.points), bool)) if better else s.cam), verdict
+
+
 def refine(sets: list[Matches]) -> list[tuple[PhotoCamera, dict]]:
-    """Per set the camera to use (refined, or the old one) and what the check said."""
-    usable = [len(s.points) >= MIN_MATCHES for s in sets]
-    good = [s for s, ok in zip(sets, usable) if ok]
-    trial = iter(fit(good, [~s.check_half() for s in good]) if good else [])
-    verdicts = []
-    for s, ok in zip(sets, usable):
-        if not ok:
-            verdicts.append({"matches": len(s.points), "accepted": False, "why": "too few matches"})
-            continue
-        sel = s.check_half()
-        old, new = errors(s.cam, s.points[sel], s.pixels[sel]), errors(next(trial), s.points[sel], s.pixels[sel])
-        better = len(old) > 0 and np.median(new) < GAIN * np.median(old) and \
-            np.percentile(new, 90) <= P90_SLACK * np.percentile(old, 90)
-        verdicts.append({"matches": len(s.points), "accepted": bool(better), "checked_px_p50_p90_old": summary(old),
-                         "checked_px_p50_p90_new": summary(new)})
-    final = iter(fit(good, [np.ones(len(s.points), bool) for s in good]) if good else [])
-    out = []
-    for s, ok, verdict in zip(sets, usable, verdicts):
-        refined = next(final) if ok else s.cam
-        out.append((refined if verdict["accepted"] else s.cam, verdict))
-    return out
+    return [judge(s) for s in sets]
