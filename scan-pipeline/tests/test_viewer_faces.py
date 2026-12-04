@@ -57,6 +57,28 @@ def test_an_unmeasured_face_and_a_photo_without_a_lens_stage_have_no_error():
     assert [f["errorPx"] for f in viewer_faces.faces(camera(), scene, facets, None)] == [None, None]
 
 
+def test_a_face_measured_on_too_few_patches_has_no_error():
+    lens = {"refined": True, "facet_px_old_new_n": {"nine": [2.0, 1.0, 9], "ten": [2.0, 1.0, 10]}}
+    assert viewer_faces.error_of(lens, "nine") is None and viewer_faces.error_of(lens, "ten") == 1.0
+
+
+def test_a_small_face_is_dropped_only_when_it_is_good(monkeypatch):
+    monkeypatch.setattr(viewer_faces, "MIN_RAYS", 10 ** 6)  # every face counts as small
+    rows = {"good": [9.0, 5.0, 50], "bad": [9.0, 5.1, 50], "thin": [9.0, 1.0, 9]}
+    names = ["good", "bad", "thin", "unmeasured"]
+    facets = [facet(n, -1.0 + i / 2, -0.5 + i / 2) for i, n in enumerate(names)]  # the photo spans -1 to 1 m
+    out = viewer_faces.faces(camera(), wall((-3, 3, 2.0)), facets, {"refined": True, "facet_px_old_new_n": rows})
+    assert [(f["id"], f["errorPx"]) for f in out] == [("bad", 5.1), ("thin", None), ("unmeasured", None)]
+
+
+def test_a_bad_face_hit_by_a_single_ray_is_listed():
+    sliver = facet("sliver", 0.001, 0.019, 0.001, 0.019)
+    scene = wall((-3, 3, 2.0))
+    assert (viewer_faces.owners(camera(), scene, [sliver])[0] == 0).sum() == 1
+    (found,) = viewer_faces.faces(camera(), scene, [sliver], None)
+    assert found["errorPx"] is None and inside(found, 404, 304)
+
+
 def test_a_camera_that_was_not_refined_reports_the_registered_error():
     assert viewer_faces.error_of({**LENS, "refined": False}, "left") == 9.0
 
