@@ -74,6 +74,7 @@ def test_one_id_in_two_places_is_left_out_and_named():
         corners[(9, c)] = corners[(9, c)] + [0.9, 0, 0]
     _, numbers = marker_fit.fit(doc, corners, CAMERAS)
     assert numbers["disagreeing_sheets"] == [9]
+    assert numbers["left_out_in_plane_mm_p50_p90_max"][2] < 20  # the moved sheet is not judged
 
 
 @pytest.mark.parametrize("name,change,reason", [
@@ -125,3 +126,15 @@ def test_the_angles_come_from_the_phones_up_not_the_markers(tip):
     assert changed["0"][0] == pytest.approx(45, abs=1e-6) and placed["world"]["gravitySource"] == "device"
     assert placed["segments"][1]["measuredAngleDeg"] == pytest.approx(0, abs=0.15)
     assert doc["segments"][0]["measuredAngleDeg"] == 45.0  # the model itself is left as it was
+
+
+def test_the_angle_lists_the_server_warns_from_follow_the_phone():
+    doc = model()
+    doc["segments"] = [{"index": i, "declaredAngleDeg": d, "measuredAngleDeg": d, "facets": [f]}
+                       for i, (f, d) in enumerate(zip(FACETS, (45.0, 0.0)))]
+    doc["quality"] = {"checks": {"declaredVsMeasuredDeg": {"0": 0.0}, "seg0DeclaredVsMeasuredDeg": 0.0}}
+    M, _ = marker_fit.fit(doc, scan(doc, tip_deg=2.0), CAMERAS)
+    checks = gravity.with_phone_up(doc, M)[0]["quality"]["checks"]
+    assert checks["declaredVsMeasuredDeg"]["0"] == pytest.approx(2, abs=0.15)
+    assert checks["seg0DeclaredVsMeasuredDeg"] == pytest.approx(2, abs=0.15)
+    assert list(checks["declaredVsMeasuredDeg"]) == ["0"]  # segments not listed before stay unlisted

@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from ..evaluation import markers as detection
+from ..facets import Facet
 from ..geometry import robust_similarity, similarity_matrix
 from .refusal import require
 from .similarity import scale_check
@@ -16,11 +17,12 @@ from .similarity import scale_check
 FOLDS = 5
 MIN_SHARE = 0.60  # of the model's sheets (all, and on the main wall) that the scan must show
 MEDIAN_MM, P90_MM = 8.0, 15.0  # in-plane error of left-out sheets on the main wall
+OFF_PLANE_MM = 10.0  # their middle error out of the main wall's plane (scan 3: 5.1)
 OUTLIER_MM, MAX_OUTLIERS = 40.0, 0.20  # sheets that moved or carry another id
 MIN_SPREAD_M = 0.5
 MIN_VIEWS = 8
 COPLANAR_DEG, COPLANAR_MM = 2.0, 30.0
-MAX_UP_DEG = 5.0  # the model's up against the phone's (marker models were 1.6 to 2 degrees off)
+MAX_UP_DEG = 3.0  # the model's up against the phone's (marker models were 1.6 to 2 degrees off)
 SCAN_UP = np.array([0.0, 1.0, 0.0])
 
 
@@ -38,6 +40,16 @@ def main_facets(doc: dict) -> tuple[set[str], np.ndarray]:
     ids = {i for i, f in facets.items() if np.cross(f["u"], f["v"]) @ n > flat
            and abs((np.array(f["origin"]) - ref["origin"]) @ n) < COPLANAR_MM}
     return ids, np.array([ref["u"], ref["v"], n])
+
+
+def main_facet(doc: dict) -> Facet:
+    """The reference facet (the main wall) with its extent, in model metres."""
+    facets = {str(f["id"]): f for g in doc["segments"] for f in g["facets"]}
+    f = facets[str(doc.get("world", {}).get("referenceFacet", next(iter(facets))))]
+    u, v, e = np.array(f["u"], float), np.array(f["v"], float), f["extentMm"]
+    n = np.cross(u, v)
+    return Facet(str(f["id"]), "main", np.array(f["origin"], float) / 1000, u, v, n / np.linalg.norm(n),
+                 e["aMin"] / 1000, e["aMax"] / 1000, e["bMin"] / 1000, e["bMax"] / 1000)
 
 
 def triangulate_track(track):
@@ -94,6 +106,15 @@ def disagreeing(ids, A, B) -> list[int]:
     return [int(i) for i in np.unique(ids) if np.median(size[ids == i]) > OUTLIER_MM]
 
 
+def whole_surfaces_disagreeing(doc: dict, ids, moved: list[int]) -> list[str]:
+    """Facets of which every seen sheet (at least two) disagrees: the fit may have followed the wrong surface."""
+    facet_of = {m["id"]: str(m["facet"]) for m in doc["markers"]}
+    seen = {}
+    for i in np.unique(ids):
+        seen.setdefault(facet_of[int(i)], []).append(int(i))
+    return sorted(f for f, sheets in seen.items() if len(sheets) >= 2 and set(sheets) <= set(moved))
+
+
 def judge(doc, ids, A, B, main) -> dict:
     """The numbers the refusal rules look at, on the sheets that agree."""
     _, axes = main_facets(doc)
@@ -130,19 +151,23 @@ def fit(doc: dict, corners: dict, cameras=None) -> tuple[np.ndarray, dict]:
              (seen_main >= max(MIN_SHARE * main_sheets, 4), f"only {seen_main} of {main_sheets} sheets of the main "
               f"wall seen (limit {MIN_SHARE:.0%})")], numbers)
     moved = disagreeing(ids, A, B)
+    whole = whole_surfaces_disagreeing(doc, ids, moved)
     keep = ~np.isin(ids, moved)
     ids, A, B, main = ids[keep], A[keep], B[keep], main[keep]
-    numbers.update({"disagreeing_sheets": moved, **judge(doc, ids, A, B, main)})
+    numbers.update({"disagreeing_sheets": moved, "surfaces_disagreeing": whole, **judge(doc, ids, A, B, main)})
     s, R, t, _ = robust_similarity(A, B)
     numbers.update({"scale": round(float(s), 5), **orientation(doc, R, B, cameras)})
     p50, p90, _ = numbers["left_out_in_plane_mm_p50_p90_max"]
     bad = len(numbers["disagreeing_sheets"])
     require([scale_check(s),
-             (numbers["up_off_deg"] <= MAX_UP_DEG, f"the model would stand {numbers['up_off_deg']:.0f} degrees off "
-              "the phone's up (mirrored or wrong wall?)"),
+             (numbers["up_off_deg"] <= MAX_UP_DEG, f"the model would stand {numbers['up_off_deg']:.1f} degrees off "
+              "the phone's up (mirrored, another wall, or the model's up is off)"),
              (numbers.get("main_faces_cameras", True), "the main wall would face away from the cameras"),
              (min(numbers["main_spread_m"]) >= MIN_SPREAD_M, "the sheets on the main wall lie almost in one line"),
              (p50 <= MEDIAN_MM, f"left-out sheets miss by {p50} mm (limit {MEDIAN_MM:.0f})"),
              (p90 <= P90_MM, f"one in ten left-out corners misses by over {p90} mm (limit {P90_MM:.0f})"),
+             (numbers["left_out_off_plane_mm_p50"] <= OFF_PLANE_MM, f"left-out sheets miss the wall's plane by "
+              f"{numbers['left_out_off_plane_mm_p50']} mm (limit {OFF_PLANE_MM:.0f})"),
+             (not whole, f"every seen sheet of surface {', '.join(whole)} disagrees with the model"),
              (bad <= MAX_OUTLIERS * seen, f"{bad} of {seen} sheets disagree with the model (moved?)")], numbers)
     return similarity_matrix(s, R, t), numbers
