@@ -31,6 +31,17 @@ def inputs(out: Path, reference: Path | None, wall_model: Path | None, by_marker
     return None
 
 
+def placed(out: Path, reference: Path | None) -> tuple[Path, Path] | None:
+    """(the placed model, its placement) when `place` placed one: the marker model with the phone's angles, or the
+    first scan's model; None otherwise."""
+    placement = out / "place" / "placement.json"
+    if not placement.exists():
+        return None
+    if json.loads(placement.read_text(encoding="utf-8"))["method"] == "markers":
+        return out / "place" / "model.json", placement
+    return (reference / "model.json", placement) if reference else None
+
+
 def clear(out: Path):
     for name in ("placement.json", "refused.json", "model.json", run.DETECTIONS):
         (out / "place" / name).unlink(missing_ok=True)

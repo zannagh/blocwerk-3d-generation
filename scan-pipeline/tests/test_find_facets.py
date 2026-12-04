@@ -186,7 +186,7 @@ def test_ortho_uses_the_exact_placement_of_found_facets(found, tmp_path, monkeyp
     for name in ("model.json", "placement.json"):
         (tmp_path / "facets" / name).write_text((d / name).read_text())
     monkeypatch.setattr(facet_fit, "fit", lambda *a: pytest.fail("a found model must not be fitted again"))
-    placed, _ = ortho.place_facets(None, tmp_path, tmp_path / "facets" / "model.json", None, found=True)
+    placed, _ = ortho.place_facets(None, tmp_path, tmp_path / "facets" / "model.json", None, tmp_path / "facets" / "placement.json")
     assert np.allclose(placed[0].origin, M[:3, 3], atol=1e-4)
 
 
