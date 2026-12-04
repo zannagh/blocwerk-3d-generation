@@ -8,7 +8,9 @@ from .outlines import label_holds, largest_piece, polygon
 FLOOR_MM, FLOOR_SHARE, REACH = 3.0, 0.1, 1.6  # the 3D shape that limits the image outline: lower and wider than the 3D outline
 LIMIT_MM, SMOOTH_MM, CLOSE_MM = 16.0, 8.0, 10.0  # radii
 EDGE = 14  # grid cells round everything, so the smoothing has room
-KEEP_SHARE = 0.4  # a fused outline smaller than this share of the hold's 3D shape does not replace the 3D outline
+KEEP_SHARE = 0.6  # a fused outline covering less than this share of the hold's 3D shape does not replace the 3D outline
+OFF_CENTRE = 0.6  # of the hold's half size: an image outline whose middle is further off belongs elsewhere
+SIZE_LIMIT = 1.4  # an image outline taken alone may be at most this much wider than the hold
 
 
 def disc(hm, mm: float) -> np.ndarray:  # mm: radius
@@ -45,13 +47,16 @@ def limited(hm, labels, index: int, win, ring, sure: bool) -> np.ndarray:
     else:
         mask = cv2.morphologyEx(shape.astype(np.uint8), cv2.MORPH_CLOSE, disc(hm, CLOSE_MM)) > 0
     mask = smoothed(hm, mask & ~((labels[win] > 1) & (labels[win] != index + 2)))
-    return mask if mask.sum() >= KEEP_SHARE * shape.sum() else np.zeros_like(mask)
+    covered = (mask & shape).sum()
+    return mask if covered >= KEEP_SHARE * shape.sum() else np.zeros_like(mask)
 
 
 def fused(hm, labels, index: int, det, image_outline, sure: bool):
     """The fused outline in facet mm, or None where the surface does not support one.
 
     sure: False when the tracer only guessed (a circle or a rough shape); then the 3D shape is used instead."""
+    if sure and not on_hold(det, image_outline):
+        return None
     ring = np.stack(hm.xy(*np.asarray(image_outline, float).T), 1)
     win = window_of(hm, det, ring)
     if win is None:
@@ -60,9 +65,21 @@ def fused(hm, labels, index: int, det, image_outline, sure: bool):
     return polygon(hm, largest_piece(mask), win[1].start, win[0].start) if mask.any() else None
 
 
-def near(det, image_outline) -> bool:
-    centre = np.asarray(image_outline, float).mean(0)
-    return bool(np.hypot(*(centre - (det.a, det.b))) <= det.half * REACH)
+def on_hold(det, image_outline) -> bool:
+    """Whether the outline's middle lies on the hold."""
+    points = np.asarray(image_outline, float)
+    centre = (points.min(0) + points.max(0)) / 2
+    return bool(np.hypot(*(centre - (det.a, det.b))) <= det.half * OFF_CENTRE)
+
+
+def usable_alone(det, image_outline, dets) -> bool:
+    """Whether an image outline may stand for a hold without a 3D outline: on the hold, about its size, and not
+    over another hold's middle."""
+    points = np.asarray(image_outline, float)
+    if not on_hold(det, image_outline) or np.ptp(points, axis=0).max() > 2 * det.half * SIZE_LIMIT:
+        return False
+    ring = points.astype(np.float32)
+    return not any(o is not det and cv2.pointPolygonTest(ring, (float(o.a), float(o.b)), False) > 0 for o in dets)
 
 
 def by_id(dets, image_outlines: dict) -> dict:
@@ -86,13 +103,13 @@ def fuse_outlines(hm, dets, image_outlines: dict) -> dict:
     count = {"fused": 0, "kept_3d": 0, "image_only": 0, "unmatched": len(set(traced) - {str(d.id) for d in dets})}
     for i, d in enumerate(dets):
         entry = traced.get(str(d.id))
-        if not entry or len(entry["outlineMm"]) < 3:
+        if not entry or len(entry.get("outlineMm") or []) < 3:
             continue
         sure = entry.get("sure", True)
         outline = fused(hm, labels, i, d, entry["outlineMm"], sure)
         if outline:
             d.outline, kind = outline, "fused"
-        elif not d.outline and sure and near(d, entry["outlineMm"]):
+        elif not d.outline and sure and usable_alone(d, entry["outlineMm"], dets):
             d.outline, kind = entry["outlineMm"], "image_only"
         else:
             kind = "kept_3d"
