@@ -24,7 +24,7 @@ def distances(centres, normals, facets):
     return out
 
 
-def owners(vertices, triangles, facets) -> np.ndarray:
+def owners(vertices, triangles, facets, floor: bool = True) -> np.ndarray:
     """Facet index per triangle, -1 for none. The main facet (index 0) keeps everything in its slab except what lies
     on another facet's plywood; the rest goes to the nearest facet."""
     corners = vertices[triangles]
@@ -36,5 +36,16 @@ def owners(vertices, triangles, facets) -> np.ndarray:
     owner = np.where(np.isfinite(best), nearest, -1)
     main = np.isfinite(d[0]) & ~((nearest != 0) & (best < OWN_PLY))
     owner[main] = 0
-    owner[floor_triangles(vertices, triangles, facets)] = -1
+    if floor:
+        owner[floor_triangles(vertices, triangles, facets)] = -1
     return owner
+
+
+def removed_as_floor(vertices, triangles, facets) -> dict:
+    """{facet id: m2} of what the floor filter takes away from each facet."""
+    before, after = owners(vertices, triangles, facets, floor=False), owners(vertices, triangles, facets)
+    corners = vertices[triangles]
+    area = np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1) / 2
+    gone = (before >= 0) & (after < 0)
+    return {f.fid: round(float(area[gone & (before == i)].sum()), 2)
+            for i, f in enumerate(facets) if (gone & (before == i)).any()}
