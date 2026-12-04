@@ -14,7 +14,7 @@ import open3d as o3d
 
 from . import facets as facet_model
 from .photo_camera import PhotoCamera
-from .photo_lens_fit import Matches, errors, refine, summary
+from .photo_lens_fit import FACE_MATCHES, Matches, errors, refine, summary
 from .photo_lens_match import match
 from .photo_lens_view import load_textures, render
 
@@ -35,37 +35,46 @@ def matches_of(cam, image, scene, textures):
 
 
 def by_facet(sets, owners, cams, textures) -> list[dict]:
-    """Per photo and facet the median error before and after, over all matches."""
+    """Per photo and facet the median error of the registered and of the stored camera, over all matches, and their
+    number; facets with fewer than FACE_MATCHES matches are left out."""
     out = []
     for s, who, cam in zip(sets, owners, cams):
         rows = {}
         for i, (f, _) in enumerate(textures):
             sel = who == i
-            if sel.sum() >= 10:
-                rows[f.fid] = [summary(errors(s.cam, s.points[sel], s.pixels[sel]))[0],
+            if sel.sum() >= FACE_MATCHES:
+                rows[f.fid] = [summary(errors(s.registered or s.cam, s.points[sel], s.pixels[sel]))[0],
                                summary(errors(cam, s.points[sel], s.pixels[sel]))[0], int(sel.sum())]
         out.append(rows)
     return out
 
 
+def match_all(cameras, registered, images, scene, textures):
+    """(matches per photo, facet index per match) of the pictures these cameras predict."""
+    pairs = [matches_of(c, im, scene, textures) for c, im in zip(cameras, images)]
+    sets, owners = [p[0] for p in pairs], [p[1] for p in pairs]
+    for s, who, base in zip(sets, owners, registered):
+        s.faces, s.registered = np.array([textures[i][0].fid for i in who]), base
+    return sets, owners
+
+
 def refine_all(cameras, images, scene, textures):
-    """(cameras, verdicts, per-facet errors) after ROUNDS rounds; a round that is rejected ends a photo's changes."""
+    """(cameras, verdicts, per-facet errors) after ROUNDS rounds; a round that is rejected ends a photo's changes.
+    The per-facet errors are measured on the picture predicted by the returned cameras."""
     verdicts = [[] for _ in cameras]
-    registered, facets = list(cameras), None
+    registered, moved = list(cameras), True
     for _ in range(ROUNDS):
-        pairs = [matches_of(c, im, scene, textures) for c, im in zip(cameras, images)]
-        sets, owners = [p[0] for p in pairs], [p[1] for p in pairs]
-        for s, who, base in zip(sets, owners, registered):
-            s.faces, s.registered = np.array([textures[i][0].fid for i in who]), base
+        sets, owners = match_all(cameras, registered, images, scene, textures)
         result = refine(sets)
-        if facets is None:
-            facets = by_facet(sets, owners, [c for c, _ in result], textures)
         for history, (_, verdict) in zip(verdicts, result):
             history.append(verdict)
         cameras = [c for c, _ in result]
-        if not any(v["accepted"] for _, v in result):
+        moved = any(v["accepted"] for _, v in result)
+        if not moved:
             break
-    return cameras, verdicts, facets
+    if moved:  # the last matches belong to the cameras before the last round
+        sets, owners = match_all(cameras, registered, images, scene, textures)
+    return cameras, verdicts, by_facet(sets, owners, cameras, textures)
 
 
 def applied(out: Path) -> bool:
