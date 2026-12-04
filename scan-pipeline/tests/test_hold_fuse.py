@@ -45,7 +45,7 @@ def test_a_good_image_outline_stays():
 def test_an_image_outline_that_leaks_is_cut_back():
     d = det(400, 400, 40)
     fuse(wall([(400, 400, 40)]), [d], {"h": (square(400, 400, 110), True)})
-    assert area(d.outline) < 2.1 * 6400
+    assert area(d.outline) < 2.1 * 6400  # 40 mm hold half: at most 16 mm beyond the 3D shape on each side
 
 
 def test_the_3d_shape_replaces_a_guess():
@@ -60,10 +60,46 @@ def test_the_neighbour_is_left_out():
     assert max(a for a, _ in ds[0].outline) < 415
 
 
-def test_no_surface_keeps_the_image_outline():
+def test_no_surface_keeps_the_3d_outline():
     d = det(400, 400, 40)
+    d.outline = square(400, 400, 30)
     fuse(wall([]), [d], {"h": (square(400, 400, 40), True)})
-    assert d.outline == square(400, 400, 40)
+    assert d.outline == square(400, 400, 30)
+
+
+def test_without_any_3d_outline_only_a_sure_image_outline_on_the_hold_is_taken():
+    for outline, sure, taken in ((square(400, 400, 40), True, True), (square(400, 400, 40), False, False),
+                                 (square(600, 400, 40), True, False)):
+        d = det(400, 400, 40)
+        d.outline = None
+        fuse(wall([]), [d], {"h": (outline, sure)})
+        assert (d.outline == outline) is taken and (taken or d.outline is None)
+
+
+@pytest.mark.parametrize("outline", [square(600, 400, 40), square(480, 400, 36)], ids=["beside", "on the neighbour"])
+def test_an_outline_in_the_wrong_place_does_not_replace_the_3d_one(outline):
+    ds = [det(400, 400, 38, "h"), det(480, 400, 38, "n")]
+    ds[0].outline = square(400, 400, 36)
+    fuse(wall([(400, 400, 36), (480, 400, 36)]), ds, {"h": (outline, True)})
+    assert ds[0].outline == square(400, 400, 36)
+
+
+def test_a_small_hold_smoothing_removes_keeps_its_outline_instead_of_a_guess():
+    d = det(400, 400, 6)
+    d.outline = square(400, 400, 6)
+    fuse(wall([(400, 400, 5)]), [d], {"h": (square(400, 400, 60), False)})
+    assert area(d.outline) < 4 * 144
+
+
+def test_number_ids_match_and_are_counted():
+    d = det(400, 400, 40, 7)
+    counts = fuse_outlines(wall([(400, 400, 40)]), [d], {"7": {"outlineMm": square(400, 400, 40)}, "9": {"outlineMm": []}})
+    assert counts == {"fused": 1, "kept_3d": 0, "image_only": 0, "unmatched": 1}
+
+
+def test_a_repeated_id_is_refused():
+    with pytest.raises(ValueError, match="several detections"):
+        fuse(wall([]), [det(100, 100, 40), det(500, 500, 40)], {"h": (square(100, 100, 40), True)})
 
 
 def test_a_detection_without_image_outline_is_untouched():

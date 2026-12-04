@@ -8,6 +8,7 @@ from .outlines import label_holds, largest_piece, polygon
 FLOOR_MM, FLOOR_SHARE, REACH = 3.0, 0.1, 1.6  # the 3D shape that limits the image outline: lower and wider than the 3D outline
 LIMIT_MM, SMOOTH_MM, CLOSE_MM = 16.0, 8.0, 10.0  # radii
 EDGE = 14  # grid cells round everything, so the smoothing has room
+KEEP_SHARE = 0.4  # a fused outline smaller than this share of the hold's 3D shape does not replace the 3D outline
 
 
 def disc(hm, mm: float) -> np.ndarray:  # mm: radius
@@ -32,17 +33,11 @@ def window_of(hm, det, ring):
     return None if x0 >= x1 or y0 >= y1 else (slice(y0, y1), slice(x0, x1))
 
 
-def fused(hm, labels, index: int, det, image_outline, sure: bool):
-    """The fused outline in facet mm, or the image outline itself where the surface shows nothing there.
-
-    sure: False when the tracer only guessed (a circle or a rough shape); then the 3D shape is used instead."""
-    ring = np.stack(hm.xy(*np.asarray(image_outline, float).T), 1)
-    win = window_of(hm, det, ring)
-    if win is None:
-        return image_outline
+def limited(hm, labels, index: int, win, ring, sure: bool) -> np.ndarray:
+    """The grid mask the fused outline may cover: within LIMIT_MM of the 3D shape and off the neighbours."""
     shape = largest_piece(labels[win] == index + 2)
     if not shape.any():
-        return image_outline
+        return shape
     if sure:
         image = np.zeros(shape.shape, np.uint8)
         cv2.fillPoly(image, [np.round(ring - [win[1].start, win[0].start]).astype(np.int32)], 1)
@@ -50,15 +45,56 @@ def fused(hm, labels, index: int, det, image_outline, sure: bool):
     else:
         mask = cv2.morphologyEx(shape.astype(np.uint8), cv2.MORPH_CLOSE, disc(hm, CLOSE_MM)) > 0
     mask = smoothed(hm, mask & ~((labels[win] > 1) & (labels[win] != index + 2)))
-    if not mask.any():
-        return image_outline
-    return polygon(hm, largest_piece(mask), win[1].start, win[0].start) or image_outline
+    return mask if mask.sum() >= KEEP_SHARE * shape.sum() else np.zeros_like(mask)
 
 
-def fuse_outlines(hm, dets, image_outlines: dict) -> None:
-    """Replaces the 3D outline of every detection that has an image outline ({id: {"outlineMm", "sure"}})."""
+def fused(hm, labels, index: int, det, image_outline, sure: bool):
+    """The fused outline in facet mm, or None where the surface does not support one.
+
+    sure: False when the tracer only guessed (a circle or a rough shape); then the 3D shape is used instead."""
+    ring = np.stack(hm.xy(*np.asarray(image_outline, float).T), 1)
+    win = window_of(hm, det, ring)
+    if win is None:
+        return None
+    mask = limited(hm, labels, index, win, ring, sure)
+    return polygon(hm, largest_piece(mask), win[1].start, win[0].start) if mask.any() else None
+
+
+def near(det, image_outline) -> bool:
+    centre = np.asarray(image_outline, float).mean(0)
+    return bool(np.hypot(*(centre - (det.a, det.b))) <= det.half * REACH)
+
+
+def by_id(dets, image_outlines: dict) -> dict:
+    """{detection id as text: traced outline}; refuses ids that more than one detection or entry carries."""
+    traced = {str(k): v for k, v in image_outlines.items()}
+    if len(traced) != len(image_outlines):
+        raise ValueError("image outlines carry an id twice")
+    seen = [str(d.id) for d in dets if str(d.id) in traced]
+    twice = sorted({i for i in seen if seen.count(i) > 1})
+    if twice:
+        raise ValueError(f"image outlines cannot be matched: several detections have the id {', '.join(twice[:5])}")
+    return traced
+
+
+def fuse_outlines(hm, dets, image_outlines: dict) -> dict:
+    """Fuses each detection's 3D outline with its image outline ({id: {"outlineMm", "sure"}}). Where nothing can be
+    fused the 3D outline stays; a hold without one takes the image outline only when the tracer was sure and it lies
+    on the hold. Returns how many were fused, kept as they were, taken from the image, and entries matching nothing."""
+    traced = by_id(dets, image_outlines)
     labels = label_holds(hm, dets, FLOOR_MM, FLOOR_SHARE, REACH)
+    count = {"fused": 0, "kept_3d": 0, "image_only": 0, "unmatched": len(set(traced) - {str(d.id) for d in dets})}
     for i, d in enumerate(dets):
-        traced = image_outlines.get(d.id)
-        if traced and len(traced["outlineMm"]) >= 3:
-            d.outline = fused(hm, labels, i, d, traced["outlineMm"], traced.get("sure", True))
+        entry = traced.get(str(d.id))
+        if not entry or len(entry["outlineMm"]) < 3:
+            continue
+        sure = entry.get("sure", True)
+        outline = fused(hm, labels, i, d, entry["outlineMm"], sure)
+        if outline:
+            d.outline, kind = outline, "fused"
+        elif not d.outline and sure and near(d, entry["outlineMm"]):
+            d.outline, kind = entry["outlineMm"], "image_only"
+        else:
+            kind = "kept_3d"
+        count[kind] += 1
+    return count
