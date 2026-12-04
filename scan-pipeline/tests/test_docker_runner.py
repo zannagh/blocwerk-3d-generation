@@ -1,0 +1,125 @@
+"""The Docker runner against a stand-in client that keeps volumes as folders and runs the container's tar and mkdir
+on them."""
+
+import json
+import sys
+
+import pytest
+
+from scanpipe import cli, docker_runner, stages
+from scanpipe.docker_runner import DockerRunner
+
+STAND_IN = '''#!{python}
+import json, os, shutil, subprocess, sys
+from pathlib import Path
+store = Path({store!r})
+args = sys.argv[1:]
+with open(store / "calls.jsonl", "a") as handle:
+    handle.write(json.dumps(args) + "\\n")
+if args[0] == "version":
+    sys.exit(0)
+if args[0] == "volume":
+    folder = store / args[-1]
+    if args[1] == "create":
+        folder.mkdir()
+    else:
+        shutil.rmtree(folder, ignore_errors=True)
+    sys.exit(0)
+volume = args[args.index("-v") + 1].split(":")[0]
+entry = args.index("--entrypoint")
+program, rest = args[entry + 1], args[entry + 3:]
+if program == "bash":
+    print("PEAKS 1234 2147483648")
+    sys.exit(int(os.environ.get("STAND_IN_RC", "0")))
+rest = [str(store / volume) if a == "/work" else a for a in rest]
+sys.exit(subprocess.run([program, *rest], cwd=store / volume).returncode)
+'''
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    store = tmp_path / "engine"
+    store.mkdir()
+    path = tmp_path / "docker"
+    path.write_text(STAND_IN.format(python=sys.executable, store=str(store)), encoding="utf-8")
+    path.chmod(0o755)
+    monkeypatch.setenv("SCAN_DOCKER", str(path))
+    return store
+
+
+def calls(store):
+    return [json.loads(line) for line in (store / "calls.jsonl").read_text().splitlines()]
+
+
+def job(tmp_path):
+    (tmp_path / "keyframes").mkdir()
+    (tmp_path / "keyframes" / "a.jpg").write_bytes(b"picture")
+    work = tmp_path / "sfm"
+    work.mkdir()
+    (work / "images").symlink_to(tmp_path / "keyframes", target_is_directory=True)
+    (work / "pairs.txt").write_text("a a\n")
+    return work
+
+
+def test_pushed_links_arrive_as_files_and_results_come_back(client, tmp_path):
+    work = job(tmp_path)
+    runner = DockerRunner(work, "job", "image:tag")
+    runner.reset()
+    runner.mkdir("sparse/0")
+    runner.push("images", "pairs.txt")
+    volume = client / "scanpipe-job"
+    assert not (volume / "images").is_symlink() and (volume / "images" / "a.jpg").read_bytes() == b"picture"
+    (volume / "sparse" / "0" / "points.bin").write_bytes(b"model" * 5000)
+    runner.pull("sparse")
+    assert (work / "sparse" / "0" / "points.bin").read_bytes() == b"model" * 5000
+    runner.cleanup()
+    assert not volume.exists()
+
+
+def test_a_reset_empties_the_volume(client, tmp_path):
+    runner = DockerRunner(job(tmp_path), "job", "image:tag")
+    runner.reset()
+    (client / "scanpipe-job" / "db.db").write_bytes(b"old")
+    runner.reset()
+    assert list((client / "scanpipe-job").iterdir()) == []
+
+
+def test_colmap_runs_offline_with_the_gpu_and_records_the_peaks(client, tmp_path):
+    runner = DockerRunner(job(tmp_path), "job", "image:tag")
+    runner.colmap("feature_extractor", "--database_path", "db.db", log="sfm.log")
+    call = calls(client)[-1]
+    assert call[:6] == ["run", "--rm", "--pull", "never", "--network", "none"]
+    assert call[call.index("--gpus") + 1] == "all" and call[-3:] == ["feature_extractor", "--database_path", "db.db"]
+    assert runner.peaks == {"vram_mib": 1234, "colmap_ram_gb": 2.0}
+
+
+def test_a_failing_colmap_or_a_missing_result_raises(client, tmp_path, monkeypatch):
+    runner = DockerRunner(job(tmp_path), "job", "image:tag")
+    runner.reset()
+    with pytest.raises(Exception):
+        runner.pull("nothing-there")
+    monkeypatch.setenv("STAND_IN_RC", "3")
+    with pytest.raises(Exception):
+        runner.colmap("global_mapper")
+
+
+def test_no_reachable_engine_is_said_plainly(monkeypatch):
+    monkeypatch.setenv("SCAN_DOCKER", "/nowhere/docker")
+    with pytest.raises(SystemExit, match="no docker client"):
+        docker_runner.find_docker()
+
+
+def test_the_image_option_picks_the_runner_and_enables_dense(client, tmp_path):
+    package = type("P", (), {"scan_id": "ABCDEF12-0000"})()
+    one = stages.Context(package=package, out=tmp_path / "a", colmap_image="image:tag")
+    two = stages.Context(package=package, out=tmp_path / "b", colmap_image="image:tag")
+    runner = one.runner("sfm")
+    assert isinstance(runner, DockerRunner) and runner.gpu and runner.volume.startswith("scanpipe-ABCDEF12-sfm-")
+    assert runner.volume != two.runner("sfm").volume
+    assert stages.STAGES["dense"].applies(one)
+    assert not stages.STAGES["dense"].applies(stages.Context(package=package, out=tmp_path))
+
+
+def test_the_two_places_for_colmap_exclude_each_other():
+    with pytest.raises(SystemExit):
+        cli.parse(["scan", "--out", "o", "--gpu-pc", "--colmap-image", "image:tag"])

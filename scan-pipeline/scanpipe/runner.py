@@ -1,4 +1,4 @@
-"""Runs COLMAP either on this machine or on the GPU PC (Windows, over `ssh pc`).
+"""Runs COLMAP either on this machine or on the GPU PC (Windows, over `ssh pc`); docker_runner runs it in an image.
 
 A job has a local work directory and, on the PC, a mirror under C:\\BlocwerkScans\\<job>. COLMAP
 arguments use paths relative to the work directory and run with it as the current directory.
@@ -33,7 +33,10 @@ class LocalRunner:
         self.peaks = {}
 
     def colmap(self, *args: str, log: str | None = None):
-        _run(["colmap", *args], cwd=self.workdir, log=self.workdir / log if log else None)
+        run_logged(["colmap", *args], cwd=self.workdir, log=self.workdir / log if log else None)
+
+    def reset(self):
+        pass
 
     def push(self, *rel: str):
         pass
@@ -55,7 +58,7 @@ class PcRunner:
         self.ssh("New-Item -ItemType Directory -Force -Path '{}' | Out-Null".format(self.remote))
 
     def ssh(self, command: str, log: Path | None = None):
-        _run(["ssh", *ssh_options(), PC_HOST, command], log=log)
+        run_logged(["ssh", *ssh_options(), PC_HOST, command], log=log)
 
     def colmap(self, *args: str, log: str | None = None):
         inner = " ".join("'" + a.replace("'", "''") + "'" for a in args)
@@ -70,21 +73,19 @@ class PcRunner:
                    "exit $rc")
         log_path = self.workdir / (log or "colmap.log")
         self.ssh(command, log=log_path)
-        self._read_peaks(log_path)
+        read_peaks(log_path, self.peaks)
 
-    def _read_peaks(self, log_path: Path):
-        lines = [x for x in log_path.read_text(errors="ignore", encoding="utf-8").splitlines() if x.startswith("PEAKS ")]
-        parts = lines[-1].split()[1:] if lines else []
-        if len(parts) == 2:
-            self.peaks["vram_mib"] = max(self.peaks.get("vram_mib", 0), int(parts[0]))
-            self.peaks["colmap_ram_gb"] = max(self.peaks.get("colmap_ram_gb", 0), round(int(parts[1]) / 2 ** 30, 2))
+    def reset(self):
+        """An empty job folder on the PC."""
+        self.cleanup()
+        self.ssh(f"New-Item -ItemType Directory -Force -Path '{self.remote}' | Out-Null")
 
     def push(self, *rel: str):
         for r in rel:
             src = self.workdir / r
             parent = f"{self.remote}/{Path(r).parent.as_posix()}".rstrip("/.")
             self.ssh(f"New-Item -ItemType Directory -Force -Path '{parent}' | Out-Null")
-            _run(["scp", "-q", "-r", *ssh_options(), str(src), f"{PC_HOST}:{parent}/"])
+            run_logged(["scp", "-q", "-r", *ssh_options(), str(src), f"{PC_HOST}:{parent}/"])
 
     def mkdir(self, rel: str):
         self.ssh(f"New-Item -ItemType Directory -Force -Path '{self.remote}/{rel}' | Out-Null")
@@ -93,19 +94,29 @@ class PcRunner:
         for r in rel:
             dst = (self.workdir / r).parent
             dst.mkdir(parents=True, exist_ok=True)
-            _run(["scp", "-q", "-r", *ssh_options(), f"{PC_HOST}:{self.remote}/{r}", str(dst)])
+            run_logged(["scp", "-q", "-r", *ssh_options(), f"{PC_HOST}:{self.remote}/{r}", str(dst)])
 
     def cleanup(self):
         self.ssh(f"if (Test-Path '{self.remote}') {{ Remove-Item -Recurse -Force '{self.remote}' }}")
 
 
-def _run(command: list[str], cwd: Path | None = None, log: Path | None = None):
+def read_peaks(log_path: Path, peaks: dict):
+    """Adds the last `PEAKS <GPU MiB> <RAM bytes>` line of a COLMAP log to `peaks`."""
+    lines = [x for x in log_path.read_text(errors="ignore", encoding="utf-8").splitlines() if x.startswith("PEAKS ")]
+    parts = lines[-1].split()[1:] if lines else []
+    if len(parts) == 2:
+        peaks["vram_mib"] = max(peaks.get("vram_mib", 0), int(parts[0]))
+        peaks["colmap_ram_gb"] = max(peaks.get("colmap_ram_gb", 0), round(int(parts[1]) / 2 ** 30, 2))
+
+
+def run_logged(command: list[str], cwd: Path | None = None, log: Path | None = None):
     start = time.time()
     if log is None:
-        subprocess.run(command, cwd=cwd, check=True)
+        subprocess.run(command, cwd=cwd, check=True, stdin=subprocess.DEVNULL)
     else:
         with open(log, "a", encoding="utf-8") as handle:
             handle.write(f"$ {' '.join(command)}\n")
             handle.flush()
-            subprocess.run(command, cwd=cwd, check=True, stdout=handle, stderr=subprocess.STDOUT)
+            subprocess.run(command, cwd=cwd, check=True, stdin=subprocess.DEVNULL, stdout=handle,
+                           stderr=subprocess.STDOUT)
             handle.write(f"# {time.time() - start:.0f} s\n")

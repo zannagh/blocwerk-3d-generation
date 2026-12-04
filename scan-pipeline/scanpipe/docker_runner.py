@@ -1,0 +1,98 @@
+"""Runs COLMAP in a CUDA Docker image on this machine (Linux, or a WSL distro driving Docker Desktop).
+
+A job's files live in its own Docker volume: `push` streams them in as a tar (links are followed, so linked keyframes
+arrive as files), `pull` streams results back. Nothing is bind-mounted, so it also works where the client cannot see
+the distro's files (docker.exe called from WSL without Docker Desktop's integration). The image must be on the
+machine already; nothing is pulled.
+"""
+
+import os
+import shutil
+import subprocess
+import tarfile
+from pathlib import Path
+
+from .runner import read_peaks, run_logged
+
+WINDOWS_DOCKER = "/mnt/c/Program Files/Docker/Docker/resources/bin/docker.exe"
+WORK = "/work"
+# runs colmap, samples GPU memory every 5 s and reports it with the container's peak memory (file cache included)
+SAMPLED = """
+(v=0; while true; do g=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | head -n 1)
+if [ "${g:-0}" -gt "$v" ]; then v=$g; echo "$v" > /tmp/vram; fi; sleep 5; done) & sampler=$!
+colmap "$@"; rc=$?
+kill $sampler 2>/dev/null
+echo "PEAKS $(cat /tmp/vram 2>/dev/null || echo 0) $(cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)"
+exit $rc
+"""
+
+
+def find_docker() -> str:
+    """The first docker client that reaches an engine: SCAN_DOCKER alone when set."""
+    chosen = os.environ.get("SCAN_DOCKER")
+    for candidate in [chosen] if chosen else ["docker", "docker.exe", WINDOWS_DOCKER]:
+        path = shutil.which(candidate)
+        if path and subprocess.run([path, "version", "--format", "{{.Server.Version}}"], stdin=subprocess.DEVNULL,
+                                   capture_output=True).returncode == 0:
+            return path
+    raise SystemExit("[colmap] no docker client reaches an engine; is Docker running? (SCAN_DOCKER names the client)")
+
+
+class DockerRunner:
+    gpu = True
+
+    def __init__(self, workdir: Path, job: str, image: str):
+        self.workdir = workdir
+        self.volume = f"scanpipe-{job}"
+        self.image = image
+        self.peaks = {}
+        self.docker = find_docker()
+
+    def _container(self, entrypoint: str, *args: str, extra: tuple = ()) -> list[str]:
+        return [self.docker, "run", "--rm", "--pull", "never", "--network", "none", *extra,
+                "-v", f"{self.volume}:{WORK}", "-w", WORK, "--entrypoint", entrypoint, self.image, *args]
+
+    def colmap(self, *args: str, log: str | None = None):
+        log_path = self.workdir / (log or "colmap.log")
+        run_logged(self._container("bash", "-c", SAMPLED, "colmap", *args, extra=("--gpus", "all")), log=log_path)
+        read_peaks(log_path, self.peaks)
+
+    def mkdir(self, rel: str):
+        run_logged(self._container("mkdir", "-p", rel))
+
+    def push(self, *rel: str):
+        command = self._container("tar", "-xf", "-", "-C", WORK, extra=("-i",))
+        process = subprocess.Popen(command, stdin=subprocess.PIPE)
+        try:
+            with tarfile.open(fileobj=process.stdin, mode="w|", dereference=True) as archive:
+                for r in rel:
+                    archive.add(self.workdir / r, arcname=Path(r).as_posix())
+        finally:
+            process.stdin.close()
+            code = process.wait()
+        if code:
+            raise subprocess.CalledProcessError(code, command)
+
+    def pull(self, *rel: str):
+        command = self._container("tar", "-cf", "-", "-C", WORK, *[Path(r).as_posix() for r in rel])
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        try:
+            with tarfile.open(fileobj=process.stdout, mode="r|") as archive:
+                archive.extractall(self.workdir, filter="data")
+            process.stdout.read()  # the padding after the archive's end
+        except tarfile.ReadError:
+            if process.wait() == 0:
+                raise
+        finally:
+            process.stdout.close()
+            code = process.wait()
+        if code:
+            raise subprocess.CalledProcessError(code, command)
+
+    def reset(self):
+        """An empty job: a rerun must not see an earlier database or model."""
+        self.cleanup()
+        run_logged([self.docker, "volume", "create", self.volume])
+
+    def cleanup(self):
+        run_logged([self.docker, "volume", "rm", "-f", self.volume])
