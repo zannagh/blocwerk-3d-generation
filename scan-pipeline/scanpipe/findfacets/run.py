@@ -1,5 +1,6 @@
 """Stage `facets`: finds the climbing surfaces in surface/mesh.ply; writes facets/model.json (the app's wall model)
-and facets/placement.json (model metres to scan world, exact: no fitting needed afterwards)."""
+and facets/placement.json (model metres to scan world, exact: no fitting needed afterwards), facets/cloud.npz (the thinned wall later scans are
+matched to) and facets/surfaces.npz. The folder facets/ of the wall's first scan is what --reference takes."""
 
 import json
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import open3d as o3d
 
+from ..facets import load_facets
 from . import beyond, document, folds, planes, regions, select
 from .surface import Surface
 
@@ -46,15 +48,39 @@ def write(d: Path, choice) -> dict:
     return doc
 
 
-def run(out: Path) -> dict:
-    d = out / "facets"
-    d.mkdir(exist_ok=True)
+def sample(out: Path) -> tuple[np.ndarray, np.ndarray]:
+    """Points and normals of the scan's surface mesh, the same ones on every call."""
     mesh = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
     mesh.compute_triangle_normals()
     o3d.utility.random.seed(0)
     cloud = mesh.sample_points_uniformly(SAMPLES, use_triangle_normal=True)
-    c2w = np.load(out / "keyframe-poses.npz")["c2w"]
-    doc = write(d, find_surfaces(np.asarray(cloud.points), np.asarray(cloud.normals), c2w))
+    return np.asarray(cloud.points), np.asarray(cloud.normals)
+
+
+def save_surfaces(path: Path, kept):
+    np.savez_compressed(path, count=len(kept), **{f"{k}-{name}": getattr(s, name) for k, s in enumerate(kept)
+                                                  for name in ("c", "n", "points", "polygon")})
+
+
+def load_surfaces(out: Path) -> list[Surface]:
+    """The surfaces this scan's `facets` stage kept, in the scan world."""
+    z = np.load(out / "facets" / "surfaces.npz")
+    found = [Surface.of(z[f"{k}-c"], z[f"{k}-n"], z[f"{k}-points"]) for k in range(int(z["count"]))]
+    for k, s in enumerate(found):
+        s.polygon = z[f"{k}-polygon"]
+    return found
+
+
+def run(out: Path) -> dict:
+    from ..placing.reference import save_cloud  # placing builds on findfacets
+    d = out / "facets"
+    d.mkdir(exist_ok=True)
+    points, normals = sample(out)
+    choice = find_surfaces(points, normals, np.load(out / "keyframe-poses.npz")["c2w"])
+    doc = write(d, choice)
+    M = np.array(json.loads((d / "placement.json").read_text(encoding="utf-8"))["model_to_world"])
+    save_cloud(d / "cloud.npz", points, normals, load_facets(d / "model.json"), M)
+    save_surfaces(d / "surfaces.npz", choice.kept)
     scan = doc["quality"]["scan"]
     for line in doc["quality"]["checks"]["warnings"]:
         print(f"[facets] please look: {line}", flush=True)
