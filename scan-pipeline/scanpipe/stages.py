@@ -1,5 +1,6 @@
 """The pipeline stages as functions of a shared context (see cli.py for the order)."""
 
+import hashlib
 import json
 import socket
 from dataclasses import dataclass
@@ -8,6 +9,7 @@ from pathlib import Path
 from . import align, dense, keyframes, ortho, panels, photo_lens, photos, photos_io, report, sfm, surface, viewer, viewer_store
 from .findfacets import run as findfacets
 from .placing import stage as placing
+from .docker_runner import DockerRunner
 from .package import ScanPackage
 from .runner import LocalRunner, PcRunner
 
@@ -27,6 +29,7 @@ class Context:
     remove_floor: bool = False
     reference: Path | None = None  # the facets/ folder of the wall's first scan
     place_by_markers: bool = False
+    colmap_image: str | None = None  # run COLMAP in this CUDA Docker image on this machine
 
     def dir(self, name: str) -> Path:
         d = self.out / name
@@ -37,6 +40,9 @@ class Context:
         workdir = self.dir(name)
         if self.gpu_pc:
             return PcRunner(workdir, f"{self.package.scan_id[:8]}-{name}")
+        if self.colmap_image:
+            out = hashlib.sha256(str(self.out).encode()).hexdigest()[:6]  # two runs of a scan keep their own volumes
+            return DockerRunner(workdir, f"{self.package.scan_id[:8]}-{name}-{out}", self.colmap_image)
         return LocalRunner(workdir)
 
     def host_of(self, name: str) -> str:
@@ -129,7 +135,7 @@ def run_sfm(ctx: Context) -> dict:
     runner = ctx.runner("sfm")
     stats = sfm.run(ctx.package, ctx.dir("keyframes"), ctx.dir("sfm"), runner)
     ctx.remote_peaks = runner.peaks
-    if ctx.gpu_pc and not ctx.keep_remote:
+    if runner.gpu and not ctx.keep_remote:
         runner.cleanup()
     return stats
 
@@ -145,7 +151,7 @@ def run_eval_poses(ctx: Context) -> dict:
     return eval_poses.run(ctx)
 
 
-@stage("dense", applies=lambda ctx: ctx.gpu_pc)
+@stage("dense", applies=lambda ctx: ctx.gpu_pc or ctx.colmap_image is not None)
 def run_dense(ctx: Context) -> dict:
     runner = ctx.runner("dense")
     stats = dense.run(ctx.out, runner)

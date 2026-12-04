@@ -65,7 +65,7 @@ def run(out: Path, runner, max_image_size: int = 1600, max_views: int = 400, ite
             link.symlink_to(out / "keyframes" / "images" / link.name)
     n = export_model(out / "sfm" / "sparse", key["M"], set(int(f) for f in views), dense / "sparse")
     if not runner.gpu:
-        raise RuntimeError("patch-match stereo needs CUDA: run with --gpu-pc")
+        raise RuntimeError("patch-match stereo needs CUDA: run with --gpu-pc or --colmap-image")
     runner.push("images", "sparse")
     mvs = f"mvs{max_image_size}"
     runner.colmap("image_undistorter", "--image_path", "images", "--input_path", "sparse",
