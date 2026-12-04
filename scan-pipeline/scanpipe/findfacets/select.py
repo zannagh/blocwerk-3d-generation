@@ -1,4 +1,7 @@
-"""Which of the found surfaces are climbing wall: drops floor, mats, clutter and room, keeps what joins the main wall."""
+"""Which of the found surfaces are climbing wall: `kept` (main first), `unsure` (could be wall: a person decides) and
+`left_out` (floor, mats, clutter, small things)."""
+
+from dataclasses import dataclass, field
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -10,9 +13,26 @@ MIN_AREA, MIN_SIDE = 0.12, 0.20
 KICK_TILT, KICK_WIDTH, KICK_SUPPORT = 8.0, 1.0, 0.6
 MIN_VIEW_SHARE = 0.008
 RELIEF = (0.025, 0.6)
-FRONT_M = (0.03, 0.5)
+FRONT_M, VOLUME_M2 = (0.03, 0.5), 1.0  # a bigger face in front of the wall may be a stepped-out panel
+UNSURE_M2 = 0.5
 JOIN_M, JOIN_LENGTH, JOIN_SHARE = 0.15, 0.35, 0.5
-PARALLEL = 0.97
+SAME_PLANE_DEG, SAME_PLANE_M, GAP_M = 3.0, 0.03, 0.40  # panels of one plane may have a gap between them
+RIVAL = 0.5  # a second candidate for the main wall with this share of the best one's score is too close to call
+DOUBTFUL = ("hardly filmed", "no holds", "in front of a bigger surface", "not joined to the wall")
+
+
+@dataclass
+class Choice:
+    kept: list[Surface]
+    unsure: list[tuple[Surface, str]] = field(default_factory=list)
+    left_out: list[dict] = field(default_factory=list)
+
+    def drop(self, s: Surface, reason: str):
+        limit = VOLUME_M2 if reason.startswith("in front") else UNSURE_M2
+        if reason in DOUBTFUL and s.area >= limit:
+            self.unsure.append((s, reason))
+        else:
+            self.left_out.append({"reason": reason, "areaM2": round(s.area, 2), "tiltDeg": round(s.tilt, 1)})
 
 
 def floor_level(surfaces: list[Surface]) -> float | None:
@@ -34,15 +54,20 @@ def unwanted(s: Surface, floor: float | None, keyframes: int) -> str | None:
     kickboard = abs(s.tilt) < KICK_TILT and width > KICK_WIDTH and s.support > KICK_SUPPORT
     if top < LOW_M and not kickboard:
         return "low clutter"
+    if s.relief > RELIEF[1]:
+        return "clutter"
     if s.views < MIN_VIEW_SHARE * keyframes:
         return "hardly filmed"
-    if s.relief < RELIEF[0]:
-        return "no holds"
-    return "clutter" if s.relief > RELIEF[1] else None
+    return "no holds" if s.relief < RELIEF[0] else None
+
+
+def score(s: Surface, keyframes: int) -> float:
+    """How much this looks like the main wall: size, holds and how much it was filmed."""
+    return s.area * min(s.relief, 0.5) * s.views / max(keyframes, 1)
 
 
 def stands_before(s: Surface, big: Surface) -> bool:
-    """A face in front of a bigger surface that looks the same way: a volume or a leaning mat."""
+    """A face in front of a bigger surface that looks the same way: a volume, a leaning mat or a stepped-out panel."""
     if s.n @ big.n < 0.5:
         return False
     a, b, h = big.local(s.points)
@@ -51,43 +76,63 @@ def stands_before(s: Surface, big: Surface) -> bool:
     return inside.mean() > 0.5 and FRONT_M[0] < np.median(h) < FRONT_M[1]
 
 
+def same_plane(s: Surface, other: Surface) -> bool:
+    return bool(s.n @ other.n > np.cos(np.radians(SAME_PLANE_DEG)) and
+                abs((s.c - other.c) @ other.n) < SAME_PLANE_M)
+
+
 def joins(s: Surface, other: Surface) -> bool:
-    """Whether the two meet along an edge at least half as long as `s`'s longer side."""
-    line = np.cross(s.n, other.n)
-    if np.linalg.norm(line) < np.sqrt(1 - PARALLEL ** 2):
+    """Whether the two meet along an edge at least half as long as `s`'s longer side. Parallel surfaces in different
+    planes do not meet; panels of one plane may have a gap."""
+    parallel = s.n @ other.n > np.cos(np.radians(SAME_PLANE_DEG))
+    if parallel and not same_plane(s, other):
         return False
-    near = s.points[cKDTree(other.points).query(s.points, distance_upper_bound=JOIN_M)[0] < JOIN_M]
+    reach = GAP_M if parallel else JOIN_M
+    near = s.points[cKDTree(other.points).query(s.points, distance_upper_bound=reach)[0] < reach]
     if len(near) < 20:
         return False
-    along = np.ptp(near @ line / np.linalg.norm(line))
-    return along > max(JOIN_LENGTH, JOIN_SHARE * max(s.size()))
+    d = near - near.mean(0)
+    along = d @ np.linalg.svd(d, full_matrices=False)[2][0]
+    length = np.ptp(np.percentile(along, [1, 99]))
+    return bool(length > max(JOIN_LENGTH, JOIN_SHARE * max(s.size())))
 
 
-def choose(surfaces: list[Surface], keyframes: int) -> tuple[list[Surface], list[dict]]:
-    """Climbing surfaces (main first) and why each other one was left out."""
-    floor, kept, left_out = floor_level(surfaces), [], []
-
-    def drop(s, reason):
-        left_out.append({"reason": reason, "areaM2": round(s.area, 2), "tiltDeg": round(s.tilt, 1)})
-    for s in sorted(surfaces, key=lambda x: -x.area):
+def choose(surfaces: list[Surface], keyframes: int) -> Choice:
+    """Raises when there is no climbing surface or two unconnected ones could both be the main wall."""
+    floor, out, fit = floor_level(surfaces), Choice([]), []
+    for s in surfaces:
         reason = unwanted(s, floor, keyframes)
-        if reason is None and any(stands_before(s, big) for big in kept):
-            reason = "in front of a bigger surface"
         if reason:
-            drop(s, reason)
+            out.drop(s, reason)
         else:
-            kept.append(s)
-    if not kept:
+            fit.append(s)
+    if not fit:
         raise RuntimeError("no climbing surface found in the scan; pass --wall-model or scan the wall again")
-    chain, rest = joined(kept)
+    main = max(fit, key=lambda s: score(s, keyframes))
+    ordered = [main] + sorted((s for s in fit if s is not main), key=lambda s: -s.area)
+    good = []
+    for s in ordered:
+        if any(stands_before(s, big) for big in good):
+            out.drop(s, "in front of a bigger surface")
+        else:
+            good.append(s)
+    out.kept, rest = joined(good)
+    refuse_rivals(main, rest, keyframes)
     for s in rest:
-        drop(s, "not joined to the wall")
-    return chain, left_out
+        out.drop(s, "not joined to the wall")
+    return out
 
 
-def joined(kept: list[Surface]) -> tuple[list[Surface], list[Surface]]:
+def refuse_rivals(main: Surface, rest: list[Surface], keyframes: int):
+    for s in rest:
+        if score(s, keyframes) > RIVAL * score(main, keyframes):
+            raise RuntimeError(f"two separate surfaces could be the main wall ({main.area:.1f} and {s.area:.1f} m2); "
+                               "scan one wall at a time or pass --wall-model")
+
+
+def joined(good: list[Surface]) -> tuple[list[Surface], list[Surface]]:
     """The surfaces reachable from the first one over shared edges, and the others."""
-    chain, rest, grew = kept[:1], kept[1:], True
+    chain, rest, grew = good[:1], good[1:], True
     while grew:
         new = [s for s in rest if any(joins(s, c) for c in chain)]
         chain = chain + new

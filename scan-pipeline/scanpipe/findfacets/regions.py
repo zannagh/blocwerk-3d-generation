@@ -69,10 +69,10 @@ def count_views(s: Surface, c2w: np.ndarray) -> int:
     return int(((facing < -0.3) & (t > 0) & (t < MAX_VIEW) & inside).sum())
 
 
-def outline(s: Surface) -> np.ndarray:
-    """Convex, simplified polygon (k, 2) around the surface's cells, whiskers left out."""
-    lo = s.solid.min(0) - CELL
-    ij = np.round((s.solid - lo) / CELL).astype(int)
+def outline(solid: np.ndarray) -> np.ndarray:
+    """Convex, simplified polygon (k, 2) around the cells, whiskers left out."""
+    lo = solid.min(0) - CELL
+    ij = np.round((solid - lo) / CELL).astype(int)
     grid = np.zeros(ij.max(0) + 2, np.uint8)
     grid[ij[:, 0], ij[:, 1]] = 1
     trimmed = padded(cv2.MORPH_OPEN, grid, np.ones((TRIM, TRIM), np.uint8))
