@@ -54,13 +54,14 @@ def halved(bgra):
 
 
 def encode(bgra) -> bytes:
-    image = Image.fromarray(cv2.cvtColor(bgra, cv2.COLOR_BGRA2RGBA))
-    for quality in range(80, 23, -7):
+    """WebP of at most LIMIT bytes: lower quality first; grain no quality can pay for is smoothed away."""
+    for blur, quality in [(0, q) for q in range(80, 23, -7)] + [(0.7, 60), (1.2, 50), (2.0, 40), (4.0, 30)]:
+        image = bgra if not blur else np.dstack([cv2.GaussianBlur(bgra[..., :3], (0, 0), blur), bgra[..., 3]])
         buf = io.BytesIO()
-        image.save(buf, "WEBP", quality=quality)
+        Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGRA2RGBA)).save(buf, "WEBP", quality=quality)
         if buf.tell() <= LIMIT:
-            break
-    return buf.getvalue()
+            return buf.getvalue()
+    raise RuntimeError(f"a tile stays over {LIMIT} bytes even smoothed")
 
 
 def write_tiles(bgra, folder) -> list[str]:

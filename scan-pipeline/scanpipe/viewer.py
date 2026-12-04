@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 import open3d as o3d
 
-from . import facets as facet_model, viewer_fit, viewer_mesh, viewer_render, viewer_tiles
+from . import facets as facet_model, viewer_fit, viewer_mesh, viewer_render, viewer_store, viewer_tiles
 from .ortho_views import ImageCache, open_scene
 from .photo_camera import PhotoCamera
 
@@ -52,19 +52,15 @@ def tiles(cam, photo, views, depth, cache, model_facets, M, folder: Path) -> dic
     return dict(sorted(levels.items()))
 
 
-def photo_entry(out: Path, name: str, cam, col: int, M, build) -> dict:
-    """One photo of viewer.json; its tiles are kept when an earlier run finished them for the same camera and image."""
+def photo_entry(out: Path, name: str, cam, col: int, M, stamps: dict, build) -> dict:
+    """One photo of viewer.json; its tiles are kept only if made from the same photo, camera and scan (viewer_store)."""
     jpg = out / "photos" / f"{name}.jpg"
     entry = {"name": name, "col": col, "row": 0, "photoSha256": hashlib.sha256(jpg.read_bytes()).hexdigest(),
              "width": cam.width, "height": cam.height, "camera": model_camera(cam, M),
              "tile": viewer_tiles.TILE, "fade": FADE}
-    done = out / "viewer" / "tiles" / name / "done.json"
-    if done.exists():
-        saved = json.loads(done.read_text(encoding="utf-8"))
-        if {k: saved[k] for k in ("photoSha256", "camera")} == {k: entry[k] for k in ("photoSha256", "camera")}:
-            return {**entry, "levels": saved["levels"]}
-    entry["levels"] = build(cv2.imread(str(jpg)), cam, done.parent)
-    done.write_text(json.dumps(entry), encoding="utf-8")
+    key = {**stamps, "photoSha256": entry["photoSha256"], "camera": entry["camera"], "tile": entry["tile"]}
+    entry["levels"] = viewer_store.rebuilt(out / "viewer" / "tiles" / name, key,
+                                           lambda folder: build(cv2.imread(str(jpg)), cam, folder))
     return entry
 
 
@@ -83,12 +79,12 @@ def run(package, out: Path, wall_model: Path) -> dict:
     cache = ImageCache(views, 40)
 
     def build(photo, cam, folder):
-        folder.mkdir(parents=True, exist_ok=True)
         return tiles(cam, photo, views, depth, cache, model_facets, M, folder)
 
-    photos = [photo_entry(out, n, c, col, M, build) for n, c, col in zip(names, cameras, cols)]
+    stamps = viewer_store.stamps(out, wall_model)
+    photos = [photo_entry(out, n, c, col, M, stamps, build) for n, c, col in zip(names, cameras, cols)]
     mesh = viewer_mesh.write(out, target / "mesh", model_facets[0])
     result = {"version": 1, "frame": "wall model, millimetres", "photos": photos, "mesh": mesh}
-    (target / "viewer.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+    viewer_store.write_json(target / "viewer.json", result, indent=1)
     return {"photos": {p["name"]: {k: len(v) for k, v in p["levels"].items()} for p in photos},
             "mesh_pieces": len(mesh["chunks"])}

@@ -4,7 +4,7 @@ import socket
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import align, dense, keyframes, ortho, panels, photo_lens, photos, photos_io, report, sfm, surface, viewer
+from . import align, dense, keyframes, ortho, panels, photo_lens, photos, photos_io, report, sfm, surface, viewer, viewer_store
 from .package import ScanPackage
 from .runner import LocalRunner, PcRunner
 
@@ -54,6 +54,13 @@ def lens_inputs(ctx: Context):
 def camera_inputs(ctx: Context):
     """The photo files and the cameras they are rendered from."""
     return {"photos": photo_inputs(ctx), "cameras": photo_lens.cameras_digest(ctx.out)} if ctx.photos else None
+
+
+def viewer_inputs(ctx: Context):
+    """The cameras and everything the tiles are rendered from."""
+    if not ctx.photos or not ctx.wall_model or not (ctx.out / "surface" / "mesh.ply").exists():
+        return None
+    return {**camera_inputs(ctx), "scan": viewer_store.stamps(ctx.out, ctx.wall_model)}
 
 
 def stage(name: str, applies=lambda ctx: True, inputs=lambda ctx: None):
@@ -138,7 +145,7 @@ def run_report(ctx: Context) -> dict:
     return report.run(ctx)
 
 
-@stage("viewer", applies=lambda ctx: bool(ctx.photos) and ctx.wall_model is not None, inputs=photo_inputs)
+@stage("viewer", applies=lambda ctx: bool(ctx.photos) and ctx.wall_model is not None, inputs=viewer_inputs)
 def run_viewer(ctx: Context) -> dict:
     return viewer.run(ctx.package, ctx.out, ctx.wall_model)
 
