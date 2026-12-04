@@ -23,13 +23,15 @@ FADE = [1.5, 3.0]
 
 
 def model_camera(cam: PhotoCamera, M: np.ndarray) -> dict:
-    """The camera for wall-model millimetres, pixel (0, 0) at the image's top left corner."""
-    A, b = M[:3, :3], M[:3, 3]
-    if abs(np.linalg.det(A) - 1) > 1e-3:
-        raise RuntimeError("model_to_world is not a pure rotation and shift")
+    """The camera for wall-model millimetres, pixel (0, 0) at the image's top left corner. A placement that changes
+    the size by s gives the same picture with camera space divided by s, so r stays a rotation."""
+    s = float(np.cbrt(np.linalg.det(M[:3, :3])))
+    A, b = M[:3, :3] / s, M[:3, 3]
+    if s <= 0 or not np.allclose(A.T @ A, np.eye(3), atol=1e-3):
+        raise RuntimeError("model_to_world is not a rotation, shift and size")
     return {"f": round(cam.f, 3), "cx": cam.cx + 0.5, "cy": cam.cy + 0.5, "k1": round(cam.k1, 6),
             "k2": round(cam.k2, 6), "r": (cam.R @ A).ravel().round(9).tolist(),
-            "t": (1000 * (cam.R @ b + cam.t)).round(3).tolist()}
+            "t": (1000 * (cam.R @ b + cam.t) / s).round(3).tolist()}
 
 
 def columns(centres: list, right: np.ndarray) -> list[int]:

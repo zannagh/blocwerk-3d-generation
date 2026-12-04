@@ -3,8 +3,8 @@ as a separate JPEG (web/mesh-texture.jpg), because the page host serves neither 
 Geometry: the dense mesh cropped to the wall's facets and decimated as one mesh, then split by facet, so facets
 that meet share their border vertices. Texture: each facet's height-aware orthophoto with planar UVs, packed into
 one atlas (webmesh_atlas); the side facets' images are matched to the main facet's exposure (webmesh_exposure) and
-floor and mats in front of the wall are left out (webmesh_floor). Coordinates: metres in the main facet's frame (x along from a0, y up from b0, z out of
-the wall). Loads with three.js r128 GLTFLoader.
+floor and mats in front of the wall are left out (webmesh_floor). Coordinates: wall-model metres in the main facet's frame (x along from a0, y up
+from b0, z out of the wall); a placement that changes the size is taken out. Loads with three.js r128 GLTFLoader.
 """
 
 import json
@@ -22,9 +22,10 @@ SMALL_PIECE = 100  # side-facet fragments with fewer triangles are dropped
 QUALITIES = (85, 80, 75, 70, 65, 60)
 
 
-def to_frame(V, f):
+def to_frame(V, f, size: float = 1.0):
+    """Scan-world points into the main facet's frame, in model metres (`size`: the placement's scale)."""
     a, b, n = f.to_abn(V)
-    return np.stack([a - f.a0, b - f.b0, n], 1).astype(np.float32)
+    return (np.stack([a - f.a0, b - f.b0, n], 1) / size).astype(np.float32)
 
 
 def arrays(mesh):
@@ -47,7 +48,7 @@ def without_crumbs(mesh, owner):
     return np.where(small & (owner > 0), -1, owner)
 
 
-def split(mesh, facets, owner, charts, atlas_shape):
+def split(mesh, facets, owner, charts, atlas_shape, size: float = 1.0):
     """(positions in the main frame, atlas UVs, triangles): per facet its own vertex copies at the same places."""
     V, T = arrays(mesh)
     pos, uv, idx, used = [], [], [], 0
@@ -57,11 +58,16 @@ def split(mesh, facets, owner, charts, atlas_shape):
             continue
         keep, local = np.unique(tris, return_inverse=True)
         a, b, _ = f.to_abn(V[keep])
-        pos.append(to_frame(V[keep], facets[0]))
+        pos.append(to_frame(V[keep], facets[0], size))
         uv.append(webmesh_atlas.chart_uv(a, b, f, chart, atlas_shape))
         idx.append(local.reshape(-1, 3) + used)
         used += len(keep)
     return np.concatenate(pos), np.concatenate(uv), np.concatenate(idx)
+
+
+def placement_size(out: Path) -> float:
+    M = np.array(json.load(open(out / "ortho" / "facets-world.json", encoding="utf-8"))["model_to_world"])
+    return float(np.cbrt(np.linalg.det(M[:3, :3])))
 
 
 def textured_facets(out: Path, wall_model: Path):
@@ -103,7 +109,7 @@ def run(out: Path, wall_model: Path, triangles: int = 780000, texture_px: int = 
     atlas, charts, others = webmesh_atlas.build(images, texture_px)
     x, y, w, h = charts[0]
     quality = write_texture(dst / "mesh-texture.jpg", atlas, atlas[y:y + h, x:x + w], max_main_texture_bytes)
-    pos, uv, idx = split(mesh, facets, owner, charts, atlas.shape)
+    pos, uv, idx = split(mesh, facets, owner, charts, atlas.shape, placement_size(out))
     doc = webmesh_gltf.document(pos, uv, idx, "mesh-texture.jpg")
     (dst / "mesh.gltf.json").write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
     return {"triangles": len(idx), "vertices": len(pos), "texture_px": list(atlas.shape[1::-1]),
