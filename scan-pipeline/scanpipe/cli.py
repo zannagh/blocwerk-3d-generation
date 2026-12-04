@@ -14,7 +14,7 @@ from . import bench, stages
 from .package import ScanPackage
 
 ORDER = ["keyframes", "sfm", "poses", "eval-poses", "dense", "surface", "eval-surface", "ortho", "photos", "photo-lens",
-         "panels", "report"]
+         "panels", "report", "viewer"]
 
 
 def parse(argv=None):
