@@ -51,9 +51,14 @@ def inputs_of(stats: dict) -> dict:
     return {k: stats[k] for k in INPUT_KEYS if isinstance(stats, dict) and k in stats}
 
 
-def record(out: Path, iteration: str, stage: str, seconds: float, remote: bool, stats: dict, remote_peaks: dict):
+def ran_on(host: str) -> str:
+    """The label of where a stage ran: host is "gpu-pc", "docker" (COLMAP in an image on this machine) or local."""
+    return PC_LABEL if host == "gpu-pc" else f"Docker image on {local_label()}" if host == "docker" else local_label()
+
+
+def record(out: Path, iteration: str, stage: str, seconds: float, host: str, stats: dict, remote_peaks: dict):
     row = {"iteration": iteration, "stage": stage, "seconds": seconds,
-           "ran_on": PC_LABEL if remote else local_label(), "inputs": inputs_of(stats),
+           "ran_on": ran_on(host), "inputs": inputs_of(stats),
            "local_peak_rss_gb": peak_rss_gb(), **({"pc_peaks": remote_peaks} if remote_peaks else {}),
            "finished": datetime.datetime.now().isoformat(timespec="seconds")}
     with open(out / "runlog.jsonl", "a", encoding="utf-8") as handle:
