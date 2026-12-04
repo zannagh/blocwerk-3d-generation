@@ -95,3 +95,68 @@ def test_the_fit_finds_a_shift_and_leaves_unlike_parts_to_the_photo():
     out = viewer_fit.fit(photo, render, full, block, np.full((300, 400), 160, np.uint8))
     assert abs(np.median(out["flow"][50:250, 50:200, 0]) - 3) < 0.5
     assert out["alpha"][50:250, 50:200].mean() > 0.9 and out["alpha"][50:250, 300:380].mean() < 0.1
+
+
+def disc_render(grid, centre, radius=0.012):
+    """A render of the plane z = 2 m (scan world) through `grid`: black with one white disc at `centre`."""
+    ys, xs = np.mgrid[0:grid.h, 0:grid.w].astype(float)
+    X, _, _ = grid.surface(xs, ys)
+    d = np.linalg.norm(np.nan_to_num(X) - centre, axis=-1)
+    inside = np.clip((radius - d) / (radius / 6) + 0.5, 0, 1)
+    return np.repeat((20 + 235 * inside)[..., None], 3, -1).astype(np.uint8)
+
+
+def plane_scene():
+    import open3d as o3d
+    V = np.array([(-5.0, -5, 2), (5, -5, 2), (5, 5, 2), (-5, 5, 2)], np.float32)
+    scene = o3d.t.geometry.RaycastingScene()
+    scene.add_triangles(o3d.core.Tensor(V), o3d.core.Tensor(np.array([(0, 1, 2), (0, 2, 3)], np.uint32)))
+    return scene
+
+
+def spec_pixel(camera, X):
+    """The projection the server uses on viewer.json's camera: pixel (0, 0) is the image's top left corner."""
+    x = np.array(camera["r"]).reshape(3, 3) @ X + camera["t"]
+    x, y = x[0] / x[2], x[1] / x[2]
+    q = x * x + y * y
+    s = 1 + camera["k1"] * q + camera["k2"] * q * q
+    return np.array((camera["f"] * s * x + camera["cx"], camera["f"] * s * y + camera["cy"]))
+
+
+def disc_in_tiles(folder, level):
+    """The disc's middle in photo pixels (corner convention), read from the written tiles of one level."""
+    import cv2
+    found = []
+    for path in folder.glob("*.webp"):
+        col, row = (int(v) for v in path.stem.split("_"))
+        tile = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+        weight = np.clip(tile[..., 0].astype(float) - 40, 0, None)
+        ys, xs = np.nonzero(weight)
+        found += [(col * viewer_tiles.TILE + x + 0.5, row * viewer_tiles.TILE + y + 0.5, weight[y, x])
+                  for x, y in zip(xs, ys)]
+    found = np.array(found)
+    return (found[:, :2] * found[:, 2:]).sum(0) / found[:, 2].sum() / level
+
+
+def test_a_wall_point_in_viewer_json_lands_on_the_same_spot_of_the_tiles(tmp_path):
+    """End to end over the pixel convention: render grid, fit, tiles and the camera written for the server."""
+    from scanpipe.viewer_grid import photo_grid
+    turn = np.array([[np.cos(0.2), 0, np.sin(0.2)], [0, 1, 0], [-np.sin(0.2), 0, np.cos(0.2)]])
+    M = np.eye(4)
+    M[:3, :3], M[:3, 3] = turn, (0.1, -0.2, 0.3)  # model_to_world
+    cam = PhotoCamera(np.eye(3), np.zeros(3), 420.0, 250.0, 180.0, -0.02, 0.004, 500, 360)
+    centre = np.array((0.75, 0.31, 2.0))  # scan world: right of the first 4x tile
+    model_mm = 1000 * M[:3, :3].T @ (centre - M[:3, 3])
+    want = spec_pixel(viewer.model_camera(cam, M), model_mm)
+    identity = {"alpha": np.ones((360, 500), np.float32), "flow": np.zeros((360, 500, 2), np.float32),
+                "gain": np.ones((360, 500, 3), np.float32)}
+    two = None
+    for level in (4, 2, 1):
+        if level > 1:
+            fitted = viewer_tiles.fitted(disc_render(photo_grid(cam, plane_scene(), float(level)), centre), identity, level)
+            two = fitted
+        else:
+            fitted = viewer_tiles.halved(two)
+        viewer_tiles.write_tiles(fitted, tmp_path / f"x{level}")
+        assert np.abs(disc_in_tiles(tmp_path / f"x{level}", level) - want).max() < 0.15, level
+    assert (tmp_path / "x4" / "1_0.webp").exists()  # the disc is read across the tile grid
