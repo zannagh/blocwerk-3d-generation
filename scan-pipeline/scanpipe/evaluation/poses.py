@@ -13,9 +13,9 @@ def run(ctx) -> dict:
     images = ctx.out / "keyframes" / "images"
     result = markers.run(ctx.package, images, ctx.out / "poses.json", ctx.gt_model(), out)
     c2w, K = markers.load_pose_set(ctx.out / "poses.json")
-    with open(ctx.out / "keyframes" / "keyframes.json") as handle:
+    with open(ctx.out / "keyframes" / "keyframes.json", encoding="utf-8") as handle:
         frames = [r["frame"] for r in json.load(handle)["keyframes"]]
-    with open(ctx.out / "poses.json") as handle:
+    with open(ctx.out / "poses.json", encoding="utf-8") as handle:
         dist = json.load(handle).get("distortion", {})
     k1, k2 = dist.get("k1", 0.0), dist.get("k2", 0.0)
     all_facets = facet_model.load_facets(ctx.gt_model())

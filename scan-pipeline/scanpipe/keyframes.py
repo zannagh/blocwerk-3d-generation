@@ -137,6 +137,6 @@ def run(package: ScanPackage, out: Path, settings: KeyframeSettings | None = Non
              "rotation_deg_s_p50_p90": np.percentile(omega, [50, 90]).round(1).tolist(),
              "exposure_s_p50": float(np.median(package.exposure())),
              "settings": s.__dict__}
-    with open(out / "keyframes.json", "w") as handle:
+    with open(out / "keyframes.json", "w", encoding="utf-8") as handle:
         json.dump({"stats": stats, "keyframes": rows}, handle, indent=1)
     return stats

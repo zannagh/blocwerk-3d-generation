@@ -92,7 +92,7 @@ def place_facets(package, out: Path, wall_model: Path, mesh) -> tuple[list, dict
     model = facet_model.load_facets(wall_model)
     c2w = np.load(out / "keyframe-poses.npz")["c2w"]
     M, stats = facet_fit.fit(model, mesh, package.manifest, c2w)
-    with open(out / "ortho" / "facets-world.json", "w") as handle:
+    with open(out / "ortho" / "facets-world.json", "w", encoding="utf-8") as handle:
         json.dump({"model_to_world": M.tolist(), **stats}, handle, indent=1)
     return facet_model.transform(model, M), stats
 
@@ -112,7 +112,7 @@ def run(package, out: Path, wall_model: Path, g: float = 0.0005) -> dict:
         del canvas
         print(json.dumps(stats), flush=True)
     cv2.imwrite(str(d / "overview-unrolled.jpg"), overview(canvases), [cv2.IMWRITE_JPEG_QUALITY, 88])
-    with open(d / "height.json", "w") as handle:
+    with open(d / "height.json", "w", encoding="utf-8") as handle:
         json.dump({"encoding": "u16 = (h_mm + 50) * 10, 0 = none", "scale_mm_per_unit": 0.1, "offset_mm": -50,
                    "no_data": 0, "sign": "h_mm > 0 is out of the wall, along the facet's outward normal u x v",
                    "grid": "same as facet-<id>.jpg: a = aMin + (x + 0.5) g, b = bMax - (y + 0.5) g",

@@ -56,6 +56,6 @@ def record(out: Path, iteration: str, stage: str, seconds: float, remote: bool, 
            "ran_on": PC_LABEL if remote else local_label(), "inputs": inputs_of(stats),
            "local_peak_rss_gb": peak_rss_gb(), **({"pc_peaks": remote_peaks} if remote_peaks else {}),
            "finished": datetime.datetime.now().isoformat(timespec="seconds")}
-    with open(out / "runlog.jsonl", "a") as handle:
+    with open(out / "runlog.jsonl", "a", encoding="utf-8") as handle:
         handle.write(json.dumps(row) + "\n")
     return row

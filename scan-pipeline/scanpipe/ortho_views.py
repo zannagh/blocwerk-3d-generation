@@ -64,9 +64,9 @@ class Views:
 
 
 def load_views(package: ScanPackage, out: Path, locked_focus_m: float = 1.95) -> Views:
-    with open(out / "keyframes" / "keyframes.json") as handle:
+    with open(out / "keyframes" / "keyframes.json", encoding="utf-8") as handle:
         rows = {r["frame"]: r for r in json.load(handle)["keyframes"]}
-    with open(out / "poses.json") as handle:
+    with open(out / "poses.json", encoding="utf-8") as handle:
         doc = json.load(handle)
     poses, dist = doc["frames"], doc.get("distortion", {})
     key = np.load(out / "keyframe-poses.npz")
@@ -97,7 +97,7 @@ def centre_depths(package: ScanPackage, frames: np.ndarray) -> np.ndarray:
 
 def frame_projector(out: Path, size: tuple):
     """project(frame, X) -> (u, v, z) for any video frame, with the refined poses in poses.json."""
-    with open(out / "poses.json") as handle:
+    with open(out / "poses.json", encoding="utf-8") as handle:
         doc = json.load(handle)
     poses, dist = doc["frames"], doc.get("distortion", {})
 

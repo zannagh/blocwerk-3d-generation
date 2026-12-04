@@ -33,7 +33,7 @@ def load_registered(out: Path, scene) -> list[PhotoLayer]:
     path = out / "photos" / "photos.json"
     if not path.exists():
         return []
-    doc = json.loads(path.read_text())
+    doc = json.loads(path.read_text(encoding="utf-8"))
     layers = []
     for name, entry in doc["photos"].items():
         image = harmonised(cv2.imread(str(out / "photos" / f"{name}.jpg")), entry.get("harmonise"))
@@ -76,7 +76,7 @@ def keyframe_render(out: Path, name: str, cam: PhotoCamera, grid, views, depth, 
     path, key_path = out / "photos" / f"{name}-render.jpg", out / "photos" / f"{name}-render.key"
     key = render_key(cam)
     if (path.exists() and path.stat().st_mtime > (out / "surface" / "mesh.ply").stat().st_mtime
-            and key_path.exists() and key_path.read_text() == key):
+            and key_path.exists() and key_path.read_text(encoding="utf-8") == key):
         render = cv2.imread(str(path))
         render[render.sum(-1) < 6] = 0  # JPEG noise in the unseen black
         return render, 0.0
@@ -135,7 +135,7 @@ def run(package, out: Path, photo_paths: list[Path], ground_truth: Path | None) 
         doc["photos"][photo.name] = {"file": path.name, "camera": cam.to_json(), "stats": stats}
         photos.append((photo, cam, stats))
     if not photos:
-        (d / "photos.json").write_text(json.dumps(doc, indent=1))
+        (d / "photos.json").write_text(json.dumps(doc, indent=1), encoding="utf-8")
         return {"registered": 0, "failed": doc.get("failed", {})}
     for name, h in harmonise_all(photos, depth.scene).items():
         doc["photos"][name]["harmonise"] = h
@@ -146,7 +146,7 @@ def run(package, out: Path, photo_paths: list[Path], ground_truth: Path | None) 
         label = "photo" if h.get("reference") else f"photo, at {h['reference_photo']}'s exposure"
         doc["photos"][photo.name]["stats"]["compare"] = compare(out, photo.name, cam, harmonised(photo.image, h),
                                                                 views, depth, caches, layers, label)
-    (d / "photos.json").write_text(json.dumps(doc, indent=1))
+    (d / "photos.json").write_text(json.dumps(doc, indent=1), encoding="utf-8")
     result = {name: {k: v for k, v in e["stats"].items() if k != "keyframes_used"} for name, e in doc["photos"].items()}
     return {**result, "failed": doc.get("failed", {})} if "failed" in doc else result
 
@@ -155,7 +155,7 @@ def write_compare(d: Path, name: str, und, render, coloured, new_render: bool, l
     cv2.imwrite(str(d / f"{name}-photo.jpg"), und, [cv2.IMWRITE_JPEG_QUALITY, 90])
     if new_render:  # a reused render stays as it was (no second JPEG pass)
         cv2.imwrite(str(d / f"{name}-render.jpg"), render, [cv2.IMWRITE_JPEG_QUALITY, 90])
-        (d / f"{name}-render.key").write_text(key)
+        (d / f"{name}-render.key").write_text(key, encoding="utf-8")
     cv2.imwrite(str(d / f"{name}-render-colour.jpg"), coloured, [cv2.IMWRITE_JPEG_QUALITY, 90])
     cv2.imwrite(str(d / f"{name}-compare.jpg"), side_by_side(und, render, (label, "render (keyframes)")))
     cv2.imwrite(str(d / f"{name}-compare-colour.jpg"),
