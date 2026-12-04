@@ -37,7 +37,7 @@ def scan_corners(out: Path, ids: set[int]) -> dict[int, np.ndarray]:
     with open(cache, "rb") as handle:
         dets = pickle.load(handle)
     c2w, K = load_pose_set(out / "poses.json")
-    dist = json.loads((out / "poses.json").read_text()).get("distortion", {})
+    dist = json.loads((out / "poses.json").read_text(encoding="utf-8")).get("distortion", {})
     dets = undistort_detections(dets, K, dist.get("k1", 0.0), dist.get("k2", 0.0))
     tracks = corner_tracks(dets, {i: None for i in ids}, sorted(dets), K, c2w)
     result = {}
@@ -52,7 +52,7 @@ def model_corners(out: Path, model_json: Path) -> dict[int, np.ndarray]:
     path = out / "eval" / "eval-markers.json"
     if not path.exists() or model_json is None:
         return {}
-    M = np.array(json.loads(path.read_text())["pipeline_rigid"]["model_to_world"])
+    M = np.array(json.loads(path.read_text(encoding="utf-8"))["pipeline_rigid"]["model_to_world"])
     return {i: c @ M[:3, :3].T + M[:3, 3] for i, c in load_marker_corners(model_json).items()}
 
 

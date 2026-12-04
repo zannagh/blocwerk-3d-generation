@@ -21,7 +21,7 @@ from .package import ScanPackage
 
 def write_pairs(package: ScanPackage, frames: np.ndarray, names: list[str], path: Path, neighbours: int) -> int:
     pairs = select_pairs(package, frames, neighbours=neighbours)
-    with open(path, "w") as handle:
+    with open(path, "w", encoding="utf-8") as handle:
         for i, j in pairs:
             handle.write(f"{names[i]} {names[j]}\n")
     return len(pairs)
@@ -73,7 +73,7 @@ class SfmSettings:
 
 def prepare(package: ScanPackage, keyframes_dir: Path, out: Path, runner, settings: SfmSettings) -> dict:
     """Links the images, writes pairs.txt and (remote) uploads both."""
-    with open(keyframes_dir / "keyframes.json") as handle:
+    with open(keyframes_dir / "keyframes.json", encoding="utf-8") as handle:
         rows = json.load(handle)["keyframes"]
     frames = np.array([r["frame"] for r in rows])
     names = [r["image"] for r in rows]
@@ -85,7 +85,7 @@ def prepare(package: ScanPackage, keyframes_dir: Path, out: Path, runner, settin
     bins = focal_bins(package.K[frames, 0, 0])
     cameras = []
     for b in range(bins.max() + 1):
-        (out / f"list-{b}.txt").write_text("\n".join(n for n, k in zip(names, bins) if k == b) + "\n")
+        (out / f"list-{b}.txt").write_text("\n".join(n for n, k in zip(names, bins) if k == b) + "\n", encoding="utf-8")
         cameras.append((f"list-{b}.txt", camera_params(package, frames[bins == b])))
     runner.mkdir("sparse")
     runner.push("images", "pairs.txt", *[c[0] for c in cameras])

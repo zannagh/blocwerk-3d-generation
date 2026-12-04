@@ -39,7 +39,7 @@ def finished(marker: Path, fn, ctx) -> bool:
     """A stage with a .done marker is finished if the inputs it ran with are the current ones."""
     if not marker.exists():
         return False
-    return json.loads(marker.read_text()).get("inputs") == fn.inputs(ctx)
+    return json.loads(marker.read_text(encoding="utf-8")).get("inputs") == fn.inputs(ctx)
 
 
 def main(argv=None):
@@ -68,7 +68,7 @@ def main(argv=None):
         stats = fn(ctx)
         seconds = round(time.time() - start, 1)
         row = bench.record(out, iteration, name, seconds, ctx.host_of(name) == "gpu-pc", stats, ctx.remote_peaks)
-        with open(marker, "w") as handle:
+        with open(marker, "w", encoding="utf-8") as handle:
             json.dump({"stage": name, "seconds": seconds, "host": ctx.host_of(name), "iteration": iteration,
                        "inputs": fn.inputs(ctx), "benchmark": row, "stats": stats}, handle, indent=1)
         print(f"[{name}] finished in {seconds:.0f} s: {json.dumps(stats)[:400]}", flush=True)

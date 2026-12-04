@@ -85,6 +85,6 @@ def run(facet: Facet, images_dir: Path, frames, t, K, c2w, out_json: Path, pairs
     result = {"pairs": int(len(r)), "shift_mm_p50_p90": np.percentile(s, [50, 90]).round(1).tolist(),
               "shift_mm_p50_angle_lt_20": round(float(np.median(s[ang < 20])), 1) if (ang < 20).any() else None,
               "shift_mm_p50_angle_ge_35": round(float(np.median(s[ang >= 35])), 1) if (ang >= 35).any() else None}
-    with open(out_json, "w") as handle:
+    with open(out_json, "w", encoding="utf-8") as handle:
         json.dump({"result": result, "pairs": r.round(3).tolist()}, handle)
     return result

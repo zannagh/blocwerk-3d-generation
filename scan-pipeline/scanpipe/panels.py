@@ -189,7 +189,7 @@ def run(package, out: Path, wall_model: Path, size=(W, H), use_photos: bool = Fa
     from .photos_render import photo_grid
     w, h = size
     (out / "panels").mkdir(exist_ok=True)
-    M = np.array(json.load(open(out / "ortho" / "facets-world.json"))["model_to_world"])
+    M = np.array(json.load(open(out / "ortho" / "facets-world.json", encoding="utf-8"))["model_to_world"])
     model_facets = facet_model.load_facets(wall_model)
     facets = facet_model.transform(model_facets, M)
     mesh = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
@@ -212,5 +212,5 @@ def run(package, out: Path, wall_model: Path, size=(W, H), use_photos: bool = Fa
         stats[name] = {"photo_view": True, "eye_height_m": round(float(grid.C[1] - floor_y), 2),
                        **write_panel(ps, name, first + i, 0, grid, doc)}
         doc["panels"][name]["photoView"] = True
-    (out / "panels" / "panels.json").write_text(json.dumps(doc, indent=1))
+    (out / "panels" / "panels.json").write_text(json.dumps(doc, indent=1), encoding="utf-8")
     return stats

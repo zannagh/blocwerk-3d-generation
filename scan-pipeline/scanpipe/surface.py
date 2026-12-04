@@ -40,7 +40,7 @@ def lidar_tsdf(package: ScanPackage, c2w: np.ndarray, voxel=0.01, max_depth=3.5,
 
 
 def load_poses(path: Path) -> np.ndarray:
-    with open(path) as handle:
+    with open(path, encoding="utf-8") as handle:
         frames = json.load(handle)["frames"]
     return np.array([f["pose"] for f in frames]).reshape(-1, 4, 4).transpose(0, 2, 1)
 

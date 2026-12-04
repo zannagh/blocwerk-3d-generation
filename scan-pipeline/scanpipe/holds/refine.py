@@ -30,7 +30,7 @@ def refine(hm, dets, cameras=None, facet=None, rules=None, image=None):
 
 
 def model_of(model_json: Path) -> dict:
-    doc = json.loads(Path(model_json).read_text())
+    doc = json.loads(Path(model_json).read_text(encoding="utf-8"))
     return json.loads(doc["Json"]) if "Json" in doc else doc
 
 
@@ -113,7 +113,7 @@ def arguments() -> argparse.ArgumentParser:
 def write_patches(args, hm, kept, facet) -> None:
     world = model_of(args.model).get("world") or {}
     up = world.get("up") if world.get("gravityKnown") else None
-    args.patches.write_text(json.dumps(patch.document(hm, kept, facet, args.scan_id, up), separators=(",", ":"), allow_nan=False))
+    args.patches.write_text(json.dumps(patch.document(hm, kept, facet, args.scan_id, up), separators=(",", ":"), allow_nan=False), encoding="utf-8")
 
 
 def main(argv=None):
@@ -126,17 +126,17 @@ def main(argv=None):
     e = facet["extentMm"]
     hm = heightmap.load(args.pipeline / "ortho" / f"height-{args.facet}.png", e["aMin"], e["bMax"])
     panels = args.pipeline / "panels" / "panels.json"
-    cameras = json.loads(panels.read_text())["panels"] if panels.exists() else {}
-    dets = [Detection(**{k: r[k] for k in FIELDS if k in r}) for r in json.loads(args.detections.read_text())]
+    cameras = json.loads(panels.read_text(encoding="utf-8"))["panels"] if panels.exists() else {}
+    dets = [Detection(**{k: r[k] for k in FIELDS if k in r}) for r in json.loads(args.detections.read_text(encoding="utf-8"))]
     dets = usable(dets, cameras)
     image = facet_image(args.pipeline / "ortho", args.facet, hm) if args.colour else None
     kept = refine(hm, dets, cameras, facet, rules, image)
     if args.image_outlines:
-        counts = fuse_outlines(hm, kept, json.loads(args.image_outlines.read_text()))
+        counts = fuse_outlines(hm, kept, json.loads(args.image_outlines.read_text(encoding="utf-8")))
         print("image outlines: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in counts.items()))
     if args.patches:
         write_patches(args, hm, kept, facet)
-    args.out.write_text(json.dumps({"version": 1, "facet": args.facet, "holds": [row(d) for d in kept]}))
+    args.out.write_text(json.dumps({"version": 1, "facet": args.facet, "holds": [row(d) for d in kept]}), encoding="utf-8")
     print(f"{len(dets)} detections -> {len(kept)} holds, {sum(d.outline is not None for d in kept)} with outline")
 
 

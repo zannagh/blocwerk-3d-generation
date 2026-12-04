@@ -21,7 +21,7 @@ from ..geometry import FLIP, robust_similarity, similarity_matrix
 
 
 def load_marker_corners(model_json: Path) -> dict[int, np.ndarray]:
-    with open(model_json) as handle:
+    with open(model_json, encoding="utf-8") as handle:
         model = json.loads(json.load(handle)["Json"])
     return {m["id"]: np.array(m["cornersWorldMm"]) / 1000.0 for m in model["markers"]}
 
@@ -205,7 +205,7 @@ def undistort_detections(dets, Ks, k1, k2):
 
 def load_pose_set(path: Path) -> tuple[np.ndarray, np.ndarray]:
     """(c2w, K) per frame from a poses.json written by the pipeline."""
-    with open(path) as handle:
+    with open(path, encoding="utf-8") as handle:
         frames = json.load(handle)["frames"]
     c2w = np.array([f["pose"] for f in frames]).reshape(-1, 4, 4).transpose(0, 2, 1)
     K = np.zeros((len(frames), 3, 3))
@@ -221,7 +221,7 @@ def run(package, images_dir: Path, poses_path: Path, model_json: Path, out: Path
     dets = detect_all(images, out / "marker-detections.pkl")
     frames = sorted(dets)
     c2w, K = load_pose_set(poses_path)
-    with open(poses_path) as handle:
+    with open(poses_path, encoding="utf-8") as handle:
         dist = json.load(handle).get("distortion", {})
     dets = undistort_detections(dets, K, dist.get("k1", 0.0), dist.get("k2", 0.0))
     result = {
@@ -230,6 +230,6 @@ def run(package, images_dir: Path, poses_path: Path, model_json: Path, out: Path
         "arkit_rigid": evaluate(dets, markers, frames, package.K, package.c2w, similarity=False),
         "arkit_similarity": evaluate(dets, markers, frames, package.K, package.c2w, similarity=True),
     }
-    with open(out / "eval-markers.json", "w") as handle:
+    with open(out / "eval-markers.json", "w", encoding="utf-8") as handle:
         json.dump(result, handle, indent=1)
     return result
