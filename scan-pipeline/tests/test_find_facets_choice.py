@@ -49,10 +49,18 @@ def test_neighbour_turned_a_little_in_plan_is_kept(turn):
     assert len(choose(flat, side).kept) == 2
 
 
-@pytest.mark.parametrize("gap", [0.05, 0.15, 0.30])
-def test_panels_of_one_plane_with_a_gap_are_both_kept(gap):
+@pytest.mark.parametrize("gap", [0.0, 0.04])
+def test_panels_of_one_plane_with_a_narrow_gap_are_both_kept(gap):
     a, b = surface(lean(45), (0, 3), (0, 3)), surface(lean(45), (3 + gap, 5), (0, 3), seed=1)
     assert len(choose(a, b).kept) == 2
+
+
+@pytest.mark.parametrize("gap", [0.07, 0.15, 0.30])
+def test_a_panel_across_a_wider_gap_is_unsure_whatever_its_holds(gap):
+    a = surface(lean(45), (0, 3), (0, 3), relief=.5)
+    b = surface(lean(45), (3 + gap, 5), (0, 3), views=30, relief=.5, seed=1)
+    found = choose(a, b)
+    assert found.kept == [a] and [(s is b, why) for s, why in found.unsure] == [(True, select.ACROSS)]
 
 
 def test_a_far_panel_of_one_plane_is_unsure_not_lost():

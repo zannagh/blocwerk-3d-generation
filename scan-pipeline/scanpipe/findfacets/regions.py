@@ -11,6 +11,7 @@ MAX_VIEW = 3.0
 CLOSE, JOIN, FILL = 7, 13, 17  # cells: close small gaps, join near parts, fill what volumes hide
 TRIM = 5  # cells: whiskers thinner than this are not part of the outline
 OUTLINE_TOL = 0.04  # m, simplification of the outline
+SOLID = 5  # cells: relief this wide all round is a block, not holds
 
 
 def rasterise(a, b, lo, shape) -> np.ndarray:
@@ -54,8 +55,18 @@ def measure(s: Surface, points: np.ndarray) -> Surface:
     a, b, h = s.local(points)
     near = (h > FRONT[0]) & (h < FRONT[1])
     inner = cv2.erode(full, np.ones((5, 5), np.uint8))
-    s.relief = float((rasterise(a[near], b[near], lo, shape) & inner).sum() / max(inner.sum(), 1))
+    relief = rasterise(a[near], b[near], lo, shape) & inner
+    s.relief = float(relief.sum() / max(inner.sum(), 1))
+    s.holds = hold_centres(relief) * CELL + lo
     return s
+
+
+def hold_centres(relief: np.ndarray) -> np.ndarray:
+    """Centres (cells) of the relief that is not a solid block: holds, alone or close together. A block at least
+    SOLID cells wide all round (a radiator, a shelf, a big volume) is not counted."""
+    solid = padded(cv2.MORPH_OPEN, relief, np.ones((SOLID, SOLID), np.uint8))
+    lace = relief & (1 - cv2.dilate(solid, np.ones((3, 3), np.uint8)))
+    return np.argwhere(lace) + 0.5
 
 
 def count_views(s: Surface, c2w: np.ndarray) -> int:

@@ -7,7 +7,8 @@ from pathlib import Path
 import numpy as np
 import open3d as o3d
 
-from . import document, folds, planes, regions, select
+from . import beyond, document, folds, planes, regions, select
+from .surface import Surface
 
 SAMPLES = 600000
 
@@ -18,11 +19,22 @@ def find_surfaces(points: np.ndarray, normals: np.ndarray, c2w: np.ndarray):
     surfaces = [regions.measure(s, p) for s in planes.merge(p, planes.find(p, n))]
     for s in surfaces:
         s.views = regions.count_views(s, c2w)
-    choice = select.choose(surfaces, len(c2w))
+    choice = select.choose(surfaces, len(c2w), lambda s: split_main(s, p, c2w))
     folds.cut(choice.kept)
     for s, _ in choice.unsure:
         s.polygon = regions.outline(s.solid)
     return choice
+
+
+def split_main(main: Surface, p: np.ndarray, c2w: np.ndarray):
+    """The main wall without wide parts beyond its holds, and those parts, measured; or None."""
+    found = beyond.split(main)
+    if found is None:
+        return None
+    parts = [regions.measure(Surface(main.c, main.n, main.u, main.v, x), p) for x in found]
+    for s in parts:
+        s.views = regions.count_views(s, c2w)
+    return parts[0], parts[1:]
 
 
 def write(d: Path, choice) -> dict:

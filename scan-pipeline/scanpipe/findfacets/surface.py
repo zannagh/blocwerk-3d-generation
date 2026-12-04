@@ -20,6 +20,7 @@ class Surface:
     support: float = 0.0  # share of `area` with points on the plane itself
     relief: float = 0.0  # share of `area` with something standing in front of the plane
     views: int = 0
+    holds: np.ndarray | None = None  # (k, 2) in-plane centres of small separate things in front (holds)
     polygon: np.ndarray | None = None  # (k, 2) convex outline, in-plane
     notes: list[str] = field(default_factory=list)  # what a person should look at
 

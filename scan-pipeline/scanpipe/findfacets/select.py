@@ -19,7 +19,10 @@ JOIN_M, JOIN_LENGTH, JOIN_SHARE = 0.15, 0.35, 0.5
 SAME_PLANE_DEG, SAME_PLANE_M, GAP_M = 3.0, 0.03, 0.40  # panels of one plane may have a gap between them
 MIN_JOINED_RELIEF = 0.06  # a surface joined to the wall needs this much hold relief (the attic's walls: 0.08 to 0.47)
 RIVAL = 0.5  # a second candidate for the main wall with this share of the best one's score is too close to call
-DOUBTFUL = ("hardly filmed", "no holds", "in front of a bigger surface", "not joined to the wall", "few holds")
+CLOSE_M = 0.05  # a surface joined across a wider gap is unsure, whatever its holds
+ACROSS, BEYOND = "joined across a gap of more than 5 cm", "beyond the main wall's holds: may be a room wall"
+DOUBTFUL = ("hardly filmed", "no holds", "in front of a bigger surface", "not joined to the wall", "few holds", ACROSS,
+            BEYOND)
 
 
 @dataclass
@@ -86,6 +89,12 @@ def same_plane(s: Surface, other: Surface) -> bool:
     return bool(abs(np.median(other.local(closest)[2])) < SAME_PLANE_M)
 
 
+def gap_m(s: Surface, other: Surface) -> float:
+    """Narrowest gap between the two (a few points' worth, so one stray point does not close it)."""
+    d, _ = cKDTree(other.points).query(s.points, k=1)
+    return float(np.partition(d, 4)[4]) if len(d) > 4 else float(d.max())
+
+
 def joins(s: Surface, other: Surface) -> bool:
     """Whether the two meet along an edge at least half as long as `s`'s longer side. Parallel surfaces in different
     planes do not meet; panels of one plane may have a gap."""
@@ -102,8 +111,9 @@ def joins(s: Surface, other: Surface) -> bool:
     return bool(length > max(JOIN_LENGTH, JOIN_SHARE * max(s.size())))
 
 
-def choose(surfaces: list[Surface], keyframes: int) -> Choice:
-    """Raises when there is no climbing surface or two unconnected ones could both be the main wall."""
+def choose(surfaces: list[Surface], keyframes: int, split=None) -> Choice:
+    """Raises when there is no climbing surface or two unconnected ones could both be the main wall. `split(main)`
+    may return (main, parts beyond its holds); those parts are unsure."""
     floor, out, fit = floor_level(surfaces), Choice([]), []
     for s in surfaces:
         reason = unwanted(s, floor, keyframes)
@@ -114,6 +124,12 @@ def choose(surfaces: list[Surface], keyframes: int) -> Choice:
     if not fit:
         raise RuntimeError("no climbing surface found in the scan; pass --wall-model or scan the wall again")
     main = max(fit, key=lambda s: score(s, keyframes))
+    parts = split(main) if split else None
+    if parts:
+        fit = [parts[0] if s is main else s for s in fit]
+        main = parts[0]
+        for s in parts[1]:
+            out.drop(s, BEYOND)
     ordered = [main] + sorted((s for s in fit if s is not main), key=lambda s: -s.area)
     good = []
     for s in ordered:
@@ -123,9 +139,10 @@ def choose(surfaces: list[Surface], keyframes: int) -> Choice:
             good.append(s)
     holds = [s for s in good if s is main or s.relief >= MIN_JOINED_RELIEF]
     out.kept, rest = joined(holds)
-    refuse_rivals(main, rest, keyframes)
+    across = [s for s in rest if any(joins(s, k) for k in out.kept)]
+    refuse_rivals(main, [s for s in rest if not any(s is x for x in across)], keyframes)
     for s in rest:
-        out.drop(s, "not joined to the wall")
+        out.drop(s, ACROSS if any(s is x for x in across) else "not joined to the wall")
     for s in good:
         if not any(s is h for h in holds):
             out.drop(s, "few holds" if any(joins(s, k) for k in out.kept) else "not joined to the wall")
@@ -140,10 +157,10 @@ def refuse_rivals(main: Surface, rest: list[Surface], keyframes: int):
 
 
 def joined(good: list[Surface]) -> tuple[list[Surface], list[Surface]]:
-    """The surfaces reachable from the first one over shared edges, and the others."""
+    """The surfaces reachable from the first one over shared edges with at most CLOSE_M gap, and the others."""
     chain, rest, grew = good[:1], good[1:], True
     while grew:
-        new = [s for s in rest if any(joins(s, c) for c in chain)]
+        new = [s for s in rest if any(joins(s, c) and gap_m(s, c) <= CLOSE_M for c in chain)]
         chain = chain + new
         rest = [s for s in rest if all(s is not x for x in new)]
         grew = bool(new)
