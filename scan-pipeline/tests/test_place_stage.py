@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from scanpipe import cli, stages
 from scanpipe.placing import run as placing
+from scanpipe.placing import stage as place_stage
 from scanpipe.placing.refusal import PlacementRefused
 
 
@@ -13,15 +14,45 @@ def context(tmp_path, **kw):
     return stages.Context(package=None, out=tmp_path, **kw)
 
 
-def test_place_runs_after_facets_and_only_when_asked(tmp_path):
+def test_place_runs_after_facets_and_places_only_when_asked(tmp_path):
     assert cli.ORDER.index("place") == cli.ORDER.index("facets") + 1
     model = tmp_path / "model.json"
     model.write_text("{}")
     place = stages.STAGES["place"]
-    assert not place.applies(context(tmp_path))
-    assert not place.applies(context(tmp_path, wall_model=model))
-    assert place.applies(context(tmp_path, wall_model=model, place_by_markers=True))
-    assert place.applies(context(tmp_path, reference=tmp_path))
+    assert place.inputs(context(tmp_path)) is None
+    assert place.inputs(context(tmp_path, wall_model=model)) is None
+    assert place.inputs(context(tmp_path, wall_model=model, place_by_markers=True))["by"] == "markers"
+    assert place.inputs(context(tmp_path, reference=tmp_path))["by"] == "reference scan"
+
+
+def test_dropping_the_option_removes_the_old_placement(tmp_path):
+    (tmp_path / "place").mkdir()
+    for name in ("placement.json", "model.json", "marker-detections.pkl"):
+        (tmp_path / "place" / name).write_text("{}")
+    assert stages.STAGES["place"](context(tmp_path)) == {"placed": False}
+    assert placing.load(tmp_path) is None and not any((tmp_path / "place").iterdir())
+
+
+@pytest.mark.parametrize("changed", ["poses.json", "facets/surfaces.npz"])
+def test_new_poses_or_surfaces_rerun_place(tmp_path, changed):
+    (tmp_path / "facets").mkdir()
+    ctx = context(tmp_path, reference=tmp_path)
+    before = stages.STAGES["place"].inputs(ctx)
+    (tmp_path / changed).write_bytes(b"new")
+    assert stages.STAGES["place"].inputs(ctx) != before
+
+
+def test_the_first_scans_frame_is_kept_once_a_scan_is_placed_on_it(tmp_path, monkeypatch):
+    first, later = tmp_path / "first", tmp_path / "later"
+    (first / "facets").mkdir(parents=True)
+    later.mkdir()
+    monkeypatch.setattr(placing, "by_reference", lambda out, reference, surfaces: {"method": "reference scan"})
+    monkeypatch.setattr(place_stage, "load_surfaces", lambda out: [])
+    place_stage.place(later, first / "facets", None, False)
+    place_stage.place(later, first / "facets", None, False)
+    assert place_stage.used_by(first) == [str(later)]
+    monkeypatch.setattr(stages.findfacets, "run", lambda out: pytest.fail("the first frame was found again"))
+    assert stages.STAGES["facets"](context(first))["kept"] == "frame of later scans"
 
 
 def test_a_changed_reference_reruns_place(tmp_path):
@@ -51,7 +82,7 @@ def test_the_stage_stops_the_run_with_the_reasons(tmp_path, monkeypatch):
         raise PlacementRefused(["only 40 % of the sheets seen"], {})
     monkeypatch.setattr(placing, "by_markers", refuse)
     with pytest.raises(SystemExit, match="refused, nothing placed: only 40 % of the sheets seen"):
-        placing.stage(tmp_path, None, tmp_path / "model.json")
+        place_stage.place(tmp_path, None, tmp_path / "model.json", True)
 
 
 def test_a_placement_is_written_with_its_numbers(tmp_path):

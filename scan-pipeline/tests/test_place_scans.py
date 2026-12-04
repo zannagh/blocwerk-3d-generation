@@ -132,3 +132,13 @@ def test_a_scan_without_a_wall_like_the_main_wall_is_refused(ref):
     points, normals, c2w = new_scan(T @ np.array([[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1.]]))
     with pytest.raises((PlacementRefused, RuntimeError)):
         try_match(ref, points, normals, c2w)
+
+
+@pytest.mark.parametrize("shift_mm,placed", [(0, True), (30, False)])
+def test_squares_still_shifted_after_the_fit_are_refused(ref, shift_mm, placed):
+    points, normals, _ = new_scan()
+    main = ref[0].facets[0]
+    M = T @ ref[1]
+    M[:3, 3] += M[:3, :3] @ main.u * shift_mm / 1000  # the model put shift_mm along the wall
+    numbers = scan_match.tile_numbers(ref[0], M, planes.thin(points, normals, reference.CLOUD_CELL)[0])
+    assert (numbers["tile_shift_mm_p50_p90"][0] <= scan_match.TILE_SHIFT_MM) == placed, numbers

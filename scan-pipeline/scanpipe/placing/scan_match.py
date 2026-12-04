@@ -4,21 +4,22 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from ..facets import Facet
-from ..findfacets.planes import refit
 from ..findfacets.surface import Surface
 from . import icp, relief
 from .reference import CLOUD_CELL, Reference
 from .refusal import require
-from .similarity import angle_deg, apply, inverse, parts, scale_check
+from .similarity import apply, inverse, parts, scale_check
+from .surface_check import plane_checks, plane_numbers
 
 LEAN_DEG = 3.0  # a candidate for the main wall may lean this much differently
 MIN_CORRELATION, MIN_LEAD = 0.45, 1.1  # of the height pictures; lead over the best other position
-MAX_PLANE_DEG, MAX_PLANE_MM = 1.0, 20.0
 NEAR_M = 0.015
 MIN_WALL_SHARE, MIN_HOLD_SHARE = 0.50, 0.60  # reference points (all; those on holds) found again
 HOLD_M = 0.02
 HALVES_MM = 6.0  # two fits, each on one half of the wall, may put the main wall at most this far apart
 MIN_TILES, MIN_TILE_NCC, MIN_TILE_SHARE = 8, 0.5, 0.60  # 40 cm squares whose heights still look alike
+TILE_SHIFT_MM = 12.0  # middle remaining shift of the alike squares (good real pairs: 6.4 to 8.8); their 90 % is only
+# reported: squares with moved holds still look alike and read 17 to 38 mm on correct placements
 MAX_POINTS = 60000
 
 
@@ -71,7 +72,10 @@ def tile_numbers(ref: Reference, M, points) -> dict:
     main = ref.facets[0]
     new_map = relief.height_map(apply(inverse(M), points), main, rectangle(main))
     t = relief.tiles(relief.height_map(ref.points, main, rectangle(main)), new_map)
-    return {"tiles": len(t), "tiles_alike": round(float((t[:, 3] > MIN_TILE_NCC).mean()), 3) if len(t) else 0.0}
+    alike = t[t[:, 3] > MIN_TILE_NCC]
+    shift = np.percentile(alike[:, 2], [50, 90]).round(1).tolist() if len(alike) else [999.0, 999.0]
+    return {"tiles": len(t), "tiles_alike": round(len(alike) / len(t), 3) if len(t) else 0.0,
+            "tile_shift_mm_p50_p90": shift}
 
 
 def halves_apart_mm(main: Facet, Ma, Mb) -> float:
@@ -92,28 +96,15 @@ def shares(ref: Reference, M, points) -> dict:
             "holds_found_again": round(float(1 - gone[hold].mean()), 3) if hold.any() else 0.0}
 
 
-def plane_numbers(ref: Reference, M, points) -> dict:
-    """The new main plane against the reference's, in the model."""
-    main = ref.facets[0]
-    new = apply(inverse(M), points)
-    a, b, h = main.to_abn(new)
-    on = (a > main.a0) & (a < main.a1) & (b > main.b0) & (b < main.b1) & (np.abs(h) < 0.06)
-    if on.sum() < 500:
-        return {"main_plane_deg": 180.0, "main_plane_mm": 999.0}
-    centre = main.point((main.a0 + main.a1) / 2, (main.b0 + main.b1) / 2)
-    c, n = refit(new[on], centre, main.n, 0.015)
-    return {"main_plane_deg": round(angle_deg(n, main.n), 2), "main_plane_mm": round(float((c - centre) @ main.n) * 1000, 1)}
-
-
 def decide(numbers: dict):
     n = numbers
-    require([scale_check(n["scale"]),
-             (n["main_plane_deg"] <= MAX_PLANE_DEG, f"the main wall is turned by {n['main_plane_deg']} degrees"),
-             (abs(n["main_plane_mm"]) <= MAX_PLANE_MM, f"the main wall is {n['main_plane_mm']} mm off"),
+    require([scale_check(n["scale"]), *plane_checks(n),
              (n["wall_found_again"] >= MIN_WALL_SHARE, f"only {n['wall_found_again']:.0%} of the wall found again"),
              (n["holds_found_again"] >= MIN_HOLD_SHARE, f"only {n['holds_found_again']:.0%} of the holds' surface found again"),
              (n["tiles"] >= MIN_TILES, f"only {n['tiles']} places to check the position"),
              (n["tiles_alike"] >= MIN_TILE_SHARE, f"only {n['tiles_alike']:.0%} of the checked places look the same"),
+             (n["tile_shift_mm_p50_p90"][0] <= TILE_SHIFT_MM, f"the checked places are still {n['tile_shift_mm_p50_p90'][0]} mm "
+              f"apart in the middle (limit {TILE_SHIFT_MM:.0f})"),
              (n["halves_apart_mm"] <= HALVES_MM, f"fits on the two halves of the wall are {n['halves_apart_mm']} mm "
               f"apart (limit {HALVES_MM:.0f})")], numbers)
 
@@ -129,6 +120,6 @@ def match(ref: Reference, surfaces: list[Surface], points, normals) -> tuple[np.
     M = icp.match(p, n, points, normals, M0)
     numbers.update({"scale": round(parts(M)[0], 5), "halves_apart_mm": halves_apart_mm(ref.facets[0], Ma, Mb),
                     **tile_numbers(ref, M, points), "cloud_cell_mm": CLOUD_CELL * 1000,
-                    **shares(ref, M, points), **plane_numbers(ref, M, points)})
+                    **shares(ref, M, points), **plane_numbers(ref.facets[0], M, points)})
     decide(numbers)
     return M, numbers
