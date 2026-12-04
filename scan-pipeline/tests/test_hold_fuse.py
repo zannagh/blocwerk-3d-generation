@@ -133,3 +133,40 @@ def test_command_writes_fused_outlines_and_patches(tmp_path):
 def test_patches_need_a_scan_id(tmp_path):
     with pytest.raises(SystemExit):
         refine.main([*files(tmp_path), "--patches", str(tmp_path / "p.json")])
+
+
+@pytest.mark.parametrize("off", [30, 40, 60])
+def test_an_outline_half_off_its_hold_does_not_replace_the_3d_one(off):
+    d = det(400, 400, 40)
+    d.outline = square(400, 400, 38)
+    fuse(wall([(400, 400, 40)]), [d], {"h": (square(400 + off, 400, 40), True)})
+    assert d.outline == square(400, 400, 38)
+
+
+def test_an_outline_covering_only_a_corner_of_the_3d_shape_is_refused():
+    d = det(400, 400, 40)
+    d.outline = square(400, 400, 38)
+    fuse(wall([(400, 400, 40)]), [d], {"h": (square(400, 400, 22), True)})  # centred, under half the shape
+    assert d.outline == square(400, 400, 38)
+
+
+@pytest.mark.parametrize("outline", [square(400, 400, 300), square(400, 400, 60)], ids=["huge", "over the neighbour"])
+def test_without_a_3d_outline_an_outline_of_any_size_is_not_taken(outline):
+    ds = [det(400, 400, 40, "h"), det(450, 400, 10, "n")]
+    ds[0].outline = None
+    fuse(wall([]), ds, {"h": (outline, True)})
+    assert ds[0].outline is None
+
+
+def test_a_hold_outside_the_height_map_changes_nothing():
+    d = det(5000, 5000, 40)
+    d.outline = square(5000, 5000, 38)
+    fuse(wall([(400, 400, 40)]), [d], {"h": (square(5000, 5000, 40), True)})
+    assert d.outline == square(5000, 5000, 38)
+
+
+def test_the_same_id_twice_in_the_outlines_is_refused_and_a_null_outline_is_ignored():
+    with pytest.raises(ValueError, match="twice"):
+        fuse_outlines(wall([]), [det(1, 1, 5, 7)], {7: {"outlineMm": []}, "7": {"outlineMm": []}})
+    counts = fuse_outlines(wall([]), [det(100, 100, 40)], {"h": {"outlineMm": None}})
+    assert sum(counts.values()) == 0
