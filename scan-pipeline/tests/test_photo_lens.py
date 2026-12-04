@@ -1,6 +1,7 @@
 import cv2
 import numpy as np
 
+from scanpipe import photo_lens
 from scanpipe import photo_lens_fit as f
 from scanpipe.facets import Facet
 from scanpipe.photo_camera import PhotoCamera
@@ -130,3 +131,28 @@ def test_a_rerun_of_the_photos_stage_makes_the_lens_stage_stale(tmp_path):
     first = (photo_lens.applied(tmp_path), photo_lens.cameras_digest(tmp_path))
     path.write_text(json.dumps({"photos": {"a": {"camera": camera(-0.01).to_json()}}}), encoding="utf-8")
     assert first[0] and not photo_lens.applied(tmp_path) and photo_lens.cameras_digest(tmp_path) != first[1]
+
+
+def test_the_face_errors_are_those_of_the_cameras_returned(monkeypatch):
+    truth, registered = camera(), camera(-0.0116, 0.0042)
+    steps = [camera(-0.006, 0.002), truth]
+    seen_with = []
+
+    def matches(cam, image, scene, textures):
+        seen_with.append(cam)
+        s = seen(truth, cam, n=200, noise=0.0)
+        owner = np.zeros(200, int)
+        owner[:5] = 1  # a face with too few matches
+        return s, owner
+
+    def accept(sets):
+        return [(steps.pop(0), {"accepted": True})]
+
+    monkeypatch.setattr(photo_lens, "matches_of", matches)
+    monkeypatch.setattr(photo_lens, "refine", accept)
+    wall = Facet("0", "0", np.zeros(3), np.eye(3)[0], np.eye(3)[1], np.eye(3)[2], 0.0, 1.0, 0.0, 1.0)
+    side = Facet("1", "1", np.zeros(3), np.eye(3)[0], np.eye(3)[1], np.eye(3)[2], 0.0, 1.0, 0.0, 1.0)
+    cams, _, faces = photo_lens.refine_all([registered], [None], None, [(wall, None), (side, None)])
+    assert cams == [truth] and seen_with[-1] is truth and len(seen_with) == 3
+    old, new, n = faces[0]["0"]
+    assert old > 2 and new < 0.01 and n == 195 and "1" not in faces[0]
