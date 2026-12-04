@@ -65,3 +65,68 @@ def test_a_point_takes_the_colour_of_the_nearest_facet():
     image = np.full((500, 500, 3), 90, np.uint8)
     bgr, owner = colour(np.array([(0.5, 0.5, 0.02), (0.5, 0.5, 2.0)]), [(wall, image)])
     assert owner.tolist() == [0, -1] and bgr[0].tolist() == [90, 90, 90]
+
+
+def with_faces(s, side):
+    """Marks the matches selected by `side` as a second wall face."""
+    s.faces = np.where(side, "1", "0")
+    return s
+
+
+def test_a_fit_that_makes_one_wall_face_worse_is_refused():
+    truth = camera()
+    s = seen(truth, truth, n=540, noise=0.3)
+    side = np.zeros(540, bool)
+    side[::14] = True  # a few matches on a side face, already right
+    s.pixels[~side] += (s.pixels[~side] - (2016, 1512)) * 0.004  # the rest off, growing outwards
+    (cam, verdict), = f.refine([with_faces(s, side)])
+    assert not verdict["accepted"] and cam is s.cam and "face" in verdict["why"] and "1" in verdict["why"]
+
+
+def test_one_match_in_the_fitting_half_cannot_carry_a_camera():
+    s = seen(camera(), camera(-0.0116, 0.0042), n=400)
+    keep = np.nonzero(s.check_half())[0][:79].tolist() + np.nonzero(~s.check_half())[0][:1].tolist()
+    s.points, s.pixels = s.points[keep], s.pixels[keep]
+    (cam, verdict), = f.refine([s])
+    assert cam is s.cam and verdict["why"] == "too few matches"
+
+
+def test_matches_only_in_the_middle_do_not_judge_a_lens():
+    s = seen(camera(), camera(), n=4000)
+    middle = (np.abs(s.pixels - (2016, 1512)) < 500).all(1)
+    s.points, s.pixels = s.points[middle], s.pixels[middle] + (3.0, 0.0)
+    (cam, verdict), = f.refine([s])
+    assert cam is s.cam and "cover" in verdict["why"]
+
+
+def test_a_correction_stuck_at_its_bound_is_refused():
+    truth = camera(-0.06, 0.004)
+    (cam, verdict), = f.refine([seen(truth, camera())])
+    assert not verdict["accepted"] and "bound" in verdict["why"]
+
+
+def test_two_rounds_cannot_add_up_past_the_bound():
+    base = camera()
+    s = seen(camera(-0.04, 0.0004), camera(-0.025, 0.0004))
+    s.registered = base
+    (cam, verdict), = f.refine([s])
+    assert cam is s.cam and "bound" in verdict["why"]
+
+
+def test_the_check_half_is_not_used_to_fit():
+    s = seen(camera(), camera(-0.0116, 0.0042))
+    s.pixels[s.check_half()] += (25.0, 0.0)  # if the trial saw these it would follow them
+    (_, verdict), = f.refine([s])
+    assert not verdict["accepted"] and verdict["checked_px_p50_p90_new"][0] > 15
+
+
+def test_a_rerun_of_the_photos_stage_makes_the_lens_stage_stale(tmp_path):
+    import json
+    from scanpipe import photo_lens
+    path = tmp_path / "photos" / "photos.json"
+    path.parent.mkdir()
+    entry = {"camera": camera().to_json(), "lens": {}}
+    path.write_text(json.dumps({"photos": {"a": entry}}), encoding="utf-8")
+    first = (photo_lens.applied(tmp_path), photo_lens.cameras_digest(tmp_path))
+    path.write_text(json.dumps({"photos": {"a": {"camera": camera(-0.01).to_json()}}}), encoding="utf-8")
+    assert first[0] and not photo_lens.applied(tmp_path) and photo_lens.cameras_digest(tmp_path) != first[1]
