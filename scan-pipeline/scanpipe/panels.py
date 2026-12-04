@@ -143,6 +143,8 @@ def pose_entry(col, row, Rw, C, f, M, w=W, h=H):
     """The app's panel pose: x_cam = R X + t with X in wall-model millimetres. A placement that changes the size by s
     gives the same picture with camera space divided by s, so R stays a rotation."""
     s = float(np.cbrt(np.linalg.det(M[:3, :3])))
+    if s <= 0:
+        raise RuntimeError("model_to_world mirrors the model")
     R = Rw @ M[:3, :3] / s
     t = 1000.0 * Rw @ (M[:3, 3] - C) / s
     return {"col": col, "row": row, "width": w, "height": h, "params": [round(f, 3), w / 2, h / 2, 0, 0],
