@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import align, dense, keyframes, ortho, panels, photo_lens, photos, photos_io, report, sfm, surface, viewer, viewer_store
 from .findfacets import run as findfacets
+from .placing import stage as placing
 from .package import ScanPackage
 from .runner import LocalRunner, PcRunner
 
@@ -23,6 +24,8 @@ class Context:
     remote_peaks: dict | None = None
     photos: list[Path] | None = None
     remove_floor: bool = False
+    reference: Path | None = None  # the facets/ folder of the wall's first scan
+    place_by_markers: bool = False
 
     def dir(self, name: str) -> Path:
         d = self.out / name
@@ -144,7 +147,21 @@ def panel_inputs(ctx: Context):
 
 @stage("facets", applies=lambda ctx: ctx.wall_model is None)
 def run_facets(ctx: Context) -> dict:
+    later = placing.used_by(ctx.out)
+    if later:  # rule 1: the wall's first frame stays; new facets would move every later scan's holds
+        print(f"[facets] kept as it is: {len(later)} later scan(s) are placed on this frame "
+              f"({ctx.out / 'facets' / placing.USED})", flush=True)
+        return {"kept": "frame of later scans", "later_scans": later}
     return findfacets.run(ctx.out)
+
+
+def place_inputs(ctx: Context):
+    return placing.inputs(ctx.out, ctx.reference, ctx.wall_model, ctx.place_by_markers)
+
+
+@stage("place", inputs=place_inputs)
+def run_place(ctx: Context) -> dict:
+    return placing.place(ctx.out, ctx.reference, ctx.wall_model, ctx.place_by_markers)
 
 
 @stage("ortho", inputs=model_input)

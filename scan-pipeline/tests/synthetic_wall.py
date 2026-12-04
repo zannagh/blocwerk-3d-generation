@@ -64,10 +64,10 @@ def cameras(target, normal, count, rng, distance=1.8, spread=0.8):
     return out
 
 
-def wall(seed=0, kickboard=True, side=True, mat=True, volume=True, room=True, floor=True):
+def wall(seed=0, kickboard=True, side=True, mat=True, volume=True, room=True, floor=True, holds=150):
     """(points, normals, camera poses) of the wall with the chosen parts."""
     rng = np.random.default_rng(seed)
-    parts = [patch(OVERHANG, (0, 4), (0, 3), rng), bumps(OVERHANG, (.1, 3.9), (.1, 2.9), rng, 150)]
+    parts = [patch(OVERHANG, (0, 4), (0, 3), rng), bumps(OVERHANG, (.1, 3.9), (.1, 2.9), rng, holds)]
     c2w = cameras([2, 1.4, 1.0], frame(OVERHANG)[3], 60, rng)
     if kickboard:
         parts += [patch(KICKBOARD, (0, 4), (0, .4), rng), bumps(KICKBOARD, (.1, 3.9), (.1, .3), rng, 40, .03, .03)]
