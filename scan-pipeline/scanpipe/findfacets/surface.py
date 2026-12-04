@@ -20,7 +20,8 @@ class Surface:
     support: float = 0.0  # share of `area` with points on the plane itself
     relief: float = 0.0  # share of `area` with something standing in front of the plane
     views: int = 0
-    polygon: np.ndarray | None = field(default=None)  # (k, 2) convex outline, in-plane
+    polygon: np.ndarray | None = None  # (k, 2) convex outline, in-plane
+    notes: list[str] = field(default_factory=list)  # what a person should look at
 
     @classmethod
     def of(cls, c, n, points) -> "Surface":

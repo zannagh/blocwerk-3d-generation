@@ -167,7 +167,7 @@ def run_panels(ctx: Context) -> dict:
     return panels.run(ctx.package, ctx.out, ctx.facet_model(), use_photos=bool(ctx.photos))
 
 
-@stage("report")
+@stage("report", inputs=model_input)
 def run_report(ctx: Context) -> dict:
     return report.run(ctx)
 

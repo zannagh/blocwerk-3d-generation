@@ -45,7 +45,21 @@ def facet(s: Surface, fid: str, M: np.ndarray, ref: np.ndarray) -> dict:
             "outlineMm": poly.round(1).tolist(), "markerIds": []}
 
 
-def build(surfaces: list[Surface], M: np.ndarray, left_out: list[dict]) -> dict:
+def warnings(surfaces, unsure) -> list[str]:
+    """One plain line per doubt, in the field the app shows."""
+    return [f"surface {i}: {n}" for i, s in enumerate(surfaces) for n in s.notes] + \
+        [f"not sure if wall: {s.area:.1f} m2, leaning {s.tilt:.0f} degrees ({why})" for s, why in unsure]
+
+
+def scan_report(surfaces, M, ref, unsure, left_out) -> dict:
+    """What a person should look at: uncertain surfaces in full (could be added later), notes, and what was dropped."""
+    return {"unsure": [{"reason": why, "areaM2": round(s.area, 2), "views": s.views, "relief": round(s.relief, 3),
+                        "facet": facet(s, f"u{k}", M, ref)} for k, (s, why) in enumerate(unsure)],
+            "notes": [{"facet": str(i), "note": n} for i, s in enumerate(surfaces) for n in s.notes],
+            "leftOut": left_out}
+
+
+def build(surfaces: list[Surface], M: np.ndarray, unsure=(), left_out=()) -> dict:
     """`surfaces` in id order (main first)."""
     ref = surfaces[0].n @ M[:3, :3]
     segments = []
@@ -58,6 +72,7 @@ def build(surfaces: list[Surface], M: np.ndarray, left_out: list[dict]) -> dict:
              "gravityKnown": True, "referenceFacet": "0", "frameSource": "features", "gravitySource": "device",
              "scaleKnown": True, "scaleSource": "lidar", "anchored": False}
     quality = {"gravity": "device accelerometer", "facetDecisions": [],
-               "checks": {"declaredVsMeasuredDeg": {}, "warnings": []}, "scan": {"leftOut": left_out}}
+               "checks": {"declaredVsMeasuredDeg": {}, "warnings": warnings(surfaces, unsure)},
+               "scan": scan_report(surfaces, M, ref, unsure, list(left_out))}
     return {"version": 1, "units": "mm", "dictionary": "DICT_4X4_50", "idScheme": "plan", "markerSizeMm": 80.0,
             "world": world, "segments": segments, "markers": [], "cameras": [], "quality": quality}
