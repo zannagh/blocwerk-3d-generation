@@ -1,10 +1,11 @@
-"""Floor and mats in front of a low kickboard: they lie inside the facets' slabs but are not the wall.
+"""Floor and mats in front of a wall with a kickboard: they lie inside the facets' slabs but are not the wall.
 
-Only a wall with a kickboard standing on the floor is filtered, and only the zone in front of it, below MAT_HEIGHT
-and below the lower edge of what overhangs it; without one nothing says where the floor is, and volumes near the
-ground must not vanish. In that zone only what is close to a facet's plane is wall: its plywood and the holds and
-markers on it. Of that, a large level surface is still a mat that touches the wall; the upper side of a hold is far
-smaller.
+When in doubt the mat stays: losing a hold or a volume is worse. So only level, upward-facing surface goes, only
+below MAT_HEIGHT, only as part of a connected level piece that is large (MAT_AREA) and reaches far from every wall
+surface (MAT_REACH), as a mat or the floor does and nothing mounted on a wall does; and never what lies within
+KEEP of a wall surface. Without a low kickboard nothing says where the floor is, and nothing is removed.
+
+Apply it to the dense mesh: after cropping to the facets the far part of a mat is gone and cannot vouch for the rest.
 """
 
 import numpy as np
@@ -12,10 +13,12 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 UP = np.array([0.0, 1.0, 0.0])  # the scan world is gravity aligned
-MAT_HEIGHT = 0.36  # m above the floor: higher than the mats, lower than the main wall's first holds
-NEAR_PLANE = 0.09  # m: plywood and holds of a low facet such as a kickboard
-LEVEL = 0.8  # cosine to straight up
-MAT_AREA = 0.02  # m2: no hold has this much level surface
+MAT_HEIGHT = 0.36  # m above the floor: higher than mats
+LEVEL = 0.85  # cosine to straight up
+MAT_AREA = 0.25  # m2: far more than the level top of a hold, a rail or a volume
+MAT_REACH = 0.45  # m from every wall surface: deeper than anything mounted on a wall
+KEEP = 0.04  # m: this close to a wall surface nothing is removed
+MARGIN = 0.06  # m beyond a facet's extent still counts as its surface
 KICK_HEIGHT, KICK_WIDTH, UPRIGHT, ON_FLOOR = 0.6, 1.0, 0.3, 0.05  # m, m, cosine to up, m: what counts as a kickboard
 
 
@@ -38,52 +41,43 @@ def kickboard(facets):
     return None
 
 
-def band_height(facets, kick) -> float:
-    """Up to where the zone reaches: MAT_HEIGHT, but not above the lower edge of a wall that overhangs the zone."""
-    floor = floor_level(facets)
-    edges = [float((corners_of(f) @ UP).min()) - floor for f in facets if f.n @ UP < -UPRIGHT]  # overhanging
-    return min([MAT_HEIGHT] + [h for h in edges if h > 2 * ON_FLOOR])
-
-
-def in_zone(centres, facets, kick) -> np.ndarray:
-    a, _, n = kick.to_abn(centres)
-    low = centres @ UP - floor_level(facets) < band_height(facets, kick)
-    return low & (a > kick.a0) & (a < kick.a1) & (n > -NEAR_PLANE)
-
-
-def on_a_plane(centres, facets, margin: float = 0.06) -> np.ndarray:
-    near = np.zeros(len(centres), bool)
+def wall_distance(points, facets) -> np.ndarray:
+    """Distance of each point to the nearest wall surface that lies behind or before it; inf beside all of them."""
+    out = np.full(len(points), np.inf)
     for f in facets:
-        a, b, n = f.to_abn(centres)
-        near |= (a > f.a0 - margin) & (a < f.a1 + margin) & (b > f.b0 - margin) & (b < f.b1 + margin) & \
-                (np.abs(n) < NEAR_PLANE)
-    return near
+        a, b, n = f.to_abn(points)
+        inside = (a > f.a0 - MARGIN) & (a < f.a1 + MARGIN) & (b > f.b0 - MARGIN) & (b < f.b1 + MARGIN)
+        out[inside] = np.minimum(out[inside], np.abs(n[inside]))
+    return out
 
 
-def large_pieces(triangles, areas) -> np.ndarray:
-    """True for triangles of connected pieces (by shared vertices) larger than MAT_AREA."""
-    if not len(triangles):
-        return np.zeros(0, bool)
+def pieces(triangles) -> np.ndarray:
+    """Label per triangle of the connected piece (by shared vertices)."""
     _, local = np.unique(triangles, return_inverse=True)
     t = local.reshape(-1, 3)
     edges = np.concatenate([t[:, [0, 1]], t[:, [1, 2]]])
     n = int(t.max()) + 1
     graph = coo_matrix((np.ones(len(edges)), (edges[:, 0], edges[:, 1])), shape=(n, n))
-    label = connected_components(graph, directed=False)[1][t[:, 0]]
-    return np.bincount(label, areas)[label] > MAT_AREA
+    return connected_components(graph, directed=False)[1][t[:, 0]]
 
 
 def floor_triangles(vertices, triangles, facets) -> np.ndarray:
     """Mask of the triangles that are floor or mat (none on a wall without a kickboard)."""
-    kick = kickboard(facets)
-    if kick is None:
-        return np.zeros(len(triangles), bool)
+    out = np.zeros(len(triangles), bool)
+    if kickboard(facets) is None or not len(triangles):
+        return out
     corners = vertices[triangles]
     cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
     length = np.linalg.norm(cross, axis=1)
     centres = corners.mean(1)
-    low = in_zone(centres, facets, kick)
-    out = low & ~on_a_plane(centres, facets)
-    level = np.nonzero(low & ~out & (cross @ UP > LEVEL * np.maximum(length, 1e-12)))[0]
-    out[level[large_pieces(triangles[level], length[level] / 2)]] = True
+    low = centres @ UP - floor_level(facets) < MAT_HEIGHT
+    level = np.nonzero(low & (cross @ UP > LEVEL * np.maximum(length, 1e-12)))[0]
+    if not len(level):
+        return out
+    label = pieces(triangles[level])
+    away = wall_distance(centres[level], facets)
+    reach = np.zeros(label.max() + 1)
+    np.maximum.at(reach, label, away)
+    mat = (np.bincount(label, length[level] / 2) > MAT_AREA) & (reach > MAT_REACH)
+    out[level[mat[label] & (away > KEEP)]] = True
     return out
