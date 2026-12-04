@@ -1,6 +1,7 @@
 """Stage `viewer` (after `report`, needs --photos and --wall-model): what the app's zoom and magnifier load, in
-viewer/: per panel photo its camera in wall-model millimetres and tiles of the scan rendered from that camera, and
-the web mesh cut into pieces. viewer/viewer.json is written last; without it the stage is not finished.
+viewer/: per panel photo its camera in wall-model millimetres (with the wall faces it shows, viewer_faces) and tiles
+of the scan rendered from that camera, and the web mesh cut into pieces. viewer/viewer.json is written last; without
+it the stage is not finished.
 
 The first photo given is the panel at col 0; the others get columns left and right of it by where they were taken.
 photos/<name>.jpg is the exact image the camera and tiles belong to (its SHA-256 is listed).
@@ -14,7 +15,7 @@ import cv2
 import numpy as np
 import open3d as o3d
 
-from . import facets as facet_model, viewer_fit, viewer_mesh, viewer_render, viewer_store, viewer_tiles
+from . import facets as facet_model, viewer_faces, viewer_fit, viewer_mesh, viewer_render, viewer_store, viewer_tiles
 from .ortho_views import ImageCache, open_scene
 from .photo_camera import PhotoCamera
 
@@ -64,18 +65,28 @@ def photo_entry(out: Path, name: str, cam, col: int, M, stamps: dict, build) -> 
     return entry
 
 
+def add_faces(photos: list, cameras: list, dense, facets: list, registered: dict) -> None:
+    """Puts `camera.faces` on each entry: after the tiles, whose reuse does not depend on them."""
+    scene = o3d.t.geometry.RaycastingScene()
+    scene.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(dense))
+    for entry, cam in zip(photos, cameras):
+        found = viewer_faces.faces(cam, scene, facets, registered[entry["name"]].get("lens"))
+        entry["camera"] = {**entry["camera"], "faces": found}
+
+
 def run(package, out: Path, wall_model: Path) -> dict:
     doc = json.loads((out / "photos" / "photos.json").read_text(encoding="utf-8"))
     names = list(doc["photos"])
     M = np.array(json.load(open(out / "ortho" / "facets-world.json", encoding="utf-8"))["model_to_world"])
     model_facets = facet_model.load_facets(wall_model)
-    main = facet_model.transform(model_facets, M)[0]
+    placed = facet_model.transform(model_facets, M)
     cameras = [PhotoCamera.from_json(doc["photos"][n]["camera"]) for n in names]
-    cols = columns([c.centre for c in cameras], main.u)
+    cols = columns([c.centre for c in cameras], placed[0].u)
     target = out / "viewer"
     target.mkdir(exist_ok=True)
     (target / "viewer.json").unlink(missing_ok=True)
-    views, depth = open_scene(package, out, o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply")))
+    dense = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
+    views, depth = open_scene(package, out, dense)
     cache = ImageCache(views, 40)
 
     def build(photo, cam, folder):
@@ -83,6 +94,7 @@ def run(package, out: Path, wall_model: Path) -> dict:
 
     stamps = viewer_store.stamps(out, wall_model)
     photos = [photo_entry(out, n, c, col, M, stamps, build) for n, c, col in zip(names, cameras, cols)]
+    add_faces(photos, cameras, dense, placed, doc["photos"])
     mesh = viewer_mesh.write(out, target / "mesh", model_facets[0])
     result = {"version": 1, "frame": "wall model, millimetres", "photos": photos, "mesh": mesh}
     viewer_store.write_json(target / "viewer.json", result, indent=1)
