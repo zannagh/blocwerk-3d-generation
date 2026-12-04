@@ -1,9 +1,10 @@
 """Cuts each kept surface's outline at the line where it meets a neighbour, only where the neighbour really is."""
 
+import cv2
 import numpy as np
 from scipy.spatial import cKDTree
 
-from .regions import outline
+from .regions import CELL, outline
 from .surface import Surface
 
 NEAR_M = 0.20
@@ -61,6 +62,22 @@ def fold_line(s: Surface, other: Surface) -> tuple[np.ndarray | None, str | None
     return line, None
 
 
+def to_fold(poly: np.ndarray, line: np.ndarray) -> np.ndarray:
+    """Corners less than a cell inside the fold are moved onto it (the cells stop up to half a cell short)."""
+    d = poly @ line[:2] + line[2]
+    near = (d > 0) & (d < CELL)
+    return poly - np.where(near, d, 0)[:, None] * line[:2]
+
+
+def convex(poly: np.ndarray) -> np.ndarray:
+    """The convex hull, without corners that lie on a straight edge (moving corners can bend it slightly)."""
+    if len(poly) < 3:
+        return poly
+    hull = cv2.convexHull(poly.astype(np.float32))[:, 0].astype(float)
+    keep = cv2.approxPolyDP(hull.astype(np.float32), 0.002, True)[:, 0].astype(float)
+    return keep if len(keep) >= 3 else hull
+
+
 def area(poly: np.ndarray) -> float:
     x, y = poly.T
     return abs(x @ np.roll(y, -1) - y @ np.roll(x, -1)) / 2
@@ -79,7 +96,8 @@ def cut_one(s: Surface, others: list[Surface]):
     if len(cells) > 30:
         poly = outline(cells)
         for x in lines:
-            poly = clip(poly, x)
+            poly = to_fold(clip(poly, x), x)
+        poly = convex(poly)
     if len(cells) <= 30 or len(poly) < 3:
         s.notes.append("cuts would leave nothing: not cut")
         cells, poly = s.solid, outline(s.solid)

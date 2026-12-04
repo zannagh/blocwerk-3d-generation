@@ -34,10 +34,10 @@ def is_in(s, items):
     return any(s is x for x in items)
 
 
-@pytest.mark.parametrize("second", [40, 37, 35, 33, 30, 10])
+@pytest.mark.parametrize("second", [44, 43, 42, 41, 40, 37, 35, 33, 30, 10])
 def test_neighbour_with_a_slightly_different_lean_is_kept(second):
     low = surface(lean(45), (0, 4), (0, 2))
-    up = surface({**lean(second), "origin": top_of(lean(45), 2)}, (0, 4), (0, 1.5), seed=1)
+    up = surface({**lean(second), "origin": top_of(lean(45), 2)}, (0, 4), (0, 3), seed=1)
     assert len(choose(low, up).kept) == 2
 
 
@@ -180,3 +180,36 @@ def test_outline_is_in_millimetres_from_the_extent_corner():
     f = document.build([wall], document.world_frame(wall))["segments"][0]["facets"][0]
     poly = np.array(f["outlineMm"])
     assert poly.max(0) == pytest.approx([4000, 3000], abs=80) and poly.min(0) == pytest.approx([0, 0], abs=1)
+
+
+@pytest.mark.parametrize("gap", [0.0, 0.1, 0.2, 0.38])
+def test_a_room_wall_in_the_walls_plane_is_unsure_not_joined(gap):
+    wall = surface(lean(0), (0, 4), (0, 3))
+    room = surface(lean(0), (4 + gap, 7), (0, 3), views=8, relief=0.03, seed=1)
+    corner = surface({"origin": [7 + gap, .4, 0], "u": [0, 0, 1], "v": [0, 1, 0]}, (0, 2), (0, 3), views=8, relief=.03, seed=2)
+    found = choose(wall, room, corner)
+    assert found.kept == [wall]
+    assert is_in(room, [s for s, _ in found.unsure])
+
+
+def test_score_needs_views_and_holds():
+    s = surface(lean(45), (0, 3), (0, 3))
+    full = select.score(s, KEYFRAMES)
+    s.views = 0
+    assert full > 0 and select.score(s, KEYFRAMES) == 0
+    s.views, s.relief = 40, 0
+    assert select.score(s, KEYFRAMES) == 0
+
+
+def test_touching_at_a_corner_is_not_joining():
+    wall = surface(lean(0), (0, 3), (0, 3))
+    side = surface({"origin": [3.05, 3.4, 0], "u": [0, 0, 1], "v": [0, 1, 0]}, (0, 2), (0, 2), seed=1)
+    assert not select.joins(side, wall)
+
+
+def test_the_outline_ends_exactly_at_the_fold():
+    wall = surface(lean(0), (0, 4), (0, 3))
+    side = surface({"origin": [.07, .4, 0], "u": [0, 0, -1], "v": [0, 1, 0]}, (-1, 0), (0, 3), seed=1)
+    folds.cut([wall, side])
+    x = (wall.c + wall.polygon[:, :1] * wall.u + wall.polygon[:, 1:] * wall.v)[:, 0]
+    assert x.min() == pytest.approx(.07, abs=.004)

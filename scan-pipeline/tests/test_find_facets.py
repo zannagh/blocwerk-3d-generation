@@ -188,3 +188,13 @@ def test_ortho_uses_the_exact_placement_of_found_facets(found, tmp_path, monkeyp
     monkeypatch.setattr(facet_fit, "fit", lambda *a: pytest.fail("a found model must not be fitted again"))
     placed, _ = ortho.place_facets(None, tmp_path, tmp_path / "facets" / "model.json", None, found=True)
     assert np.allclose(placed[0].origin, M[:3, 3], atol=1e-4)
+
+
+def test_switching_the_model_source_reruns_the_stages_that_use_it(tmp_path):
+    from scanpipe import stages
+    found = stages.Context(package=None, out=tmp_path)
+    given = stages.Context(package=None, out=tmp_path, wall_model=tmp_path / "model.json")
+    for name in ("ortho", "panels", "report"):
+        fn = stages.STAGES[name]
+        assert fn.inputs(found) != fn.inputs(given), name
+    assert stages.STAGES["facets"].applies(found) and not stages.STAGES["facets"].applies(given)
