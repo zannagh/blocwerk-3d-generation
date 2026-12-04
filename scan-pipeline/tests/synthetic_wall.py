@@ -70,11 +70,11 @@ def wall(seed=0, kickboard=True, side=True, mat=True, volume=True, room=True, fl
     parts = [patch(OVERHANG, (0, 4), (0, 3), rng), bumps(OVERHANG, (.1, 3.9), (.1, 2.9), rng, 150)]
     c2w = cameras([2, 1.4, 1.0], frame(OVERHANG)[3], 60, rng)
     if kickboard:
-        parts += [patch(KICKBOARD, (0, 4), (0, .4), rng), bumps(KICKBOARD, (.1, 3.9), (.1, .3), rng, 12, .03, .03)]
+        parts += [patch(KICKBOARD, (0, 4), (0, .4), rng), bumps(KICKBOARD, (.1, 3.9), (.1, .3), rng, 40, .03, .03)]
         c2w += cameras([2, .2, 0], [0, 0, 1], 15, rng, 1.5, .1)
     if side:
         parts += [patch(SIDE, (-2, 0), (0, 2.8), rng, keep=under_overhang),
-                  bumps(SIDE, (-1.6, -1.2), (.2, 1.2), rng, 12, .04, .04)]
+                  bumps(SIDE, (-1.6, -1.2), (.2, 1.2), rng, 30, .04, .04)]
         c2w += cameras([0, .9, 1.2], [1, 0, 0], 20, rng, 1.5, .2)
     if floor:
         parts.append(patch({"origin": [0, 0, 0], "u": [1, 0, 0], "v": [0, 0, -1]}, (0, 4), (-3, 0), rng))

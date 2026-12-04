@@ -17,8 +17,9 @@ FRONT_M, VOLUME_M2 = (0.03, 0.5), 1.0  # a bigger face in front of the wall may 
 UNSURE_M2 = 0.5
 JOIN_M, JOIN_LENGTH, JOIN_SHARE = 0.15, 0.35, 0.5
 SAME_PLANE_DEG, SAME_PLANE_M, GAP_M = 3.0, 0.03, 0.40  # panels of one plane may have a gap between them
+MIN_JOINED_RELIEF = 0.06  # a surface joined to the wall needs this much hold relief (the attic's walls: 0.08 to 0.47)
 RIVAL = 0.5  # a second candidate for the main wall with this share of the best one's score is too close to call
-DOUBTFUL = ("hardly filmed", "no holds", "in front of a bigger surface", "not joined to the wall")
+DOUBTFUL = ("hardly filmed", "no holds", "in front of a bigger surface", "not joined to the wall", "few holds")
 
 
 @dataclass
@@ -77,8 +78,12 @@ def stands_before(s: Surface, big: Surface) -> bool:
 
 
 def same_plane(s: Surface, other: Surface) -> bool:
-    return bool(s.n @ other.n > np.cos(np.radians(SAME_PLANE_DEG)) and
-                abs((s.c - other.c) @ other.n) < SAME_PLANE_M)
+    """Nearly parallel and level with each other where they come closest (a small fold between long panels)."""
+    if s.n @ other.n < np.cos(np.radians(SAME_PLANE_DEG)):
+        return False
+    d, _ = cKDTree(other.points).query(s.points)
+    closest = s.points[d <= np.percentile(d, 2)]
+    return bool(abs(np.median(other.local(closest)[2])) < SAME_PLANE_M)
 
 
 def joins(s: Surface, other: Surface) -> bool:
@@ -116,10 +121,14 @@ def choose(surfaces: list[Surface], keyframes: int) -> Choice:
             out.drop(s, "in front of a bigger surface")
         else:
             good.append(s)
-    out.kept, rest = joined(good)
+    holds = [s for s in good if s is main or s.relief >= MIN_JOINED_RELIEF]
+    out.kept, rest = joined(holds)
     refuse_rivals(main, rest, keyframes)
     for s in rest:
         out.drop(s, "not joined to the wall")
+    for s in good:
+        if not any(s is h for h in holds):
+            out.drop(s, "few holds" if any(joins(s, k) for k in out.kept) else "not joined to the wall")
     return out
 
 
