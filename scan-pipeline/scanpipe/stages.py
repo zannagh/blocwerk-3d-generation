@@ -40,6 +40,11 @@ class Context:
         workdir = self.dir(name)
         if self.gpu_pc:
             return PcRunner(workdir, f"{self.package.scan_id[:8]}-{name}")
+        return self.mesher(name)
+
+    def mesher(self, name: str = "surface"):
+        """COLMAP on this machine, in the image when one is given: what `surface` meshes with, also with --gpu-pc."""
+        workdir = self.dir(name)
         if self.colmap_image:
             out = hashlib.sha256(str(self.out).encode()).hexdigest()[:6]  # two runs of a scan keep their own volumes
             return DockerRunner(workdir, f"{self.package.scan_id[:8]}-{name}-{out}", self.colmap_image)
@@ -163,7 +168,12 @@ def run_dense(ctx: Context) -> dict:
 
 @stage("surface")
 def run_surface(ctx: Context) -> dict:
-    return surface.run(ctx.package, ctx.out)
+    mesher = ctx.mesher()
+    stats = surface.run(ctx.package, ctx.out, mesher=mesher)
+    ctx.remote_peaks = mesher.peaks
+    if mesher.gpu and not ctx.keep_remote:
+        mesher.cleanup()
+    return stats
 
 
 @stage("eval-surface", applies=lambda ctx: ctx.ground_truth is not None)

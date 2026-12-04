@@ -23,8 +23,8 @@ def parse(argv=None):
     p.add_argument("package", type=Path)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--gpu-pc", action="store_true", help="run COLMAP (SfM, MVS) on the GPU PC over ssh")
-    p.add_argument("--colmap-image", help="run COLMAP (SfM, MVS) in this CUDA Docker image on this machine; the image"
-                   " must be there already")
+    p.add_argument("--colmap-image", help="run COLMAP (SfM, MVS, surface meshing) in this CUDA Docker image on this"
+                   " machine; the image must be there already")
     p.add_argument("--wall-model", type=Path, help="wall geometry model.json; without it the facets stage finds the surfaces in the scan")
     p.add_argument("--reference", type=Path, help="facets/ folder of this wall's first scan: place this scan on it "
                    "(size adjusted); a doubtful match stops the run")

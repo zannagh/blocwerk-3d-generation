@@ -4,10 +4,13 @@ on them."""
 import json
 import sys
 
+import numpy as np
+import open3d as o3d
 import pytest
 
-from scanpipe import cli, docker_runner, stages
+from scanpipe import cli, docker_runner, stages, surface
 from scanpipe.docker_runner import DockerRunner
+from scanpipe.runner import LocalRunner
 
 STAND_IN = '''#!{python}
 import json, os, shutil, subprocess, sys
@@ -123,3 +126,45 @@ def test_the_image_option_picks_the_runner_and_enables_dense(client, tmp_path):
 def test_the_two_places_for_colmap_exclude_each_other():
     with pytest.raises(SystemExit):
         cli.parse(["scan", "--out", "o", "--gpu-pc", "--colmap-image", "image:tag"])
+
+
+def sheet(step=0.02):
+    """Points of a flat square metre, facing +z."""
+    x, y = np.meshgrid(np.arange(0, 1, step), np.arange(0, 1, step))
+    pcd = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(np.stack([x.ravel(), y.ravel(), 0 * x.ravel()], 1)))
+    pcd.normals = o3d.utility.Vector3dVector(np.tile((0.0, 0.0, 1.0), (x.size, 1)))
+    return pcd
+
+
+def test_the_poisson_mesher_goes_through_the_runner_with_paths_inside_the_job(tmp_path):
+    done = []
+
+    class Mesher:
+        workdir = tmp_path
+
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: done.append((name, args))
+
+        def colmap(self, *args, log=None):
+            done.append(("colmap", args))
+            box = o3d.geometry.TriangleMesh.create_box(1.0, 1.0, 0.001)
+            o3d.io.write_triangle_mesh(str(tmp_path / "poisson-raw.ply"), box.subdivide_midpoint(5))
+
+    mesh = surface.combine(sheet(), o3d.geometry.PointCloud(), Mesher())
+    assert [name for name, _ in done] == ["reset", "push", "colmap", "pull"]
+    assert done[1][1] == ("poisson-input.ply",) and done[3][1] == ("poisson-raw.ply",)
+    assert done[2][1][:5] == ("poisson_mesher", "--input_path", "poisson-input.ply", "--output_path", "poisson-raw.ply")
+    assert len(mesh.triangles) > 0
+
+
+@pytest.mark.parametrize("image,keep,removed", [("image:tag", False, 1), ("image:tag", True, 0), (None, False, 0)])
+def test_the_surface_stage_meshes_in_the_image_when_one_is_given(client, tmp_path, monkeypatch, image, keep, removed):
+    used = []
+    monkeypatch.setattr(surface, "run", lambda package, out, mesher: used.append(mesher) or {})
+    package = type("P", (), {"scan_id": "ABCDEF12-0000"})()
+    ctx = stages.Context(package=package, out=tmp_path / "out", colmap_image=image, keep_remote=keep,
+                         gpu_pc=image is None)  # with --gpu-pc the mesher stays on this machine
+    stages.STAGES["surface"](ctx)
+    assert type(used[0]) is (DockerRunner if image else LocalRunner) and used[0].workdir == tmp_path / "out" / "surface"
+    log = client / "calls.jsonl"
+    assert sum(c[:2] == ["volume", "rm"] for c in (calls(client) if log.exists() else [])) == removed
