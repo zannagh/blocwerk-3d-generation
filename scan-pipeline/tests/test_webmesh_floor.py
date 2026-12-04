@@ -84,12 +84,12 @@ def test_a_large_level_surface_high_up_is_not_floor():
 
 
 @pytest.mark.parametrize("bad", [facet("s", (0, 0, 0), (1, 0, 0), (0, 0.7, 0.714), 2.0, 0.4),
-                                 facet("u", (0, 0.3, 0), (1, 0, 0), (0, 1, 0), 2.0, 0.4),
+                                 facet("u", (0, 0.2, 0), (1, 0, 0), (0, 1, 0), 2.0, 0.3),
                                  facet("n", (0, 0, 0), (1, 0, 0), (0, 1, 0), 0.6, 0.4),
                                  facet("h", (0, 0, 0), (1, 0, 0), (0, 1, 0), 2.0, 2.0)],
                          ids=["leaning", "not on the floor", "narrow", "tall"])
 def test_what_is_not_a_kickboard(bad):
-    floor = facet("f", (5, 0, 0), (1, 0, 0), (0, 1, 0), 0.1, 2.0)  # sets the floor level
+    floor = facet("f", (5, 0, 0), (1, 0, 0), (0, 1, 0), 0.1, 2.0)  # sets the floor level, 5 m aside
     assert kickboard([bad, floor]) is None
     assert dropped(MAT, (bad, floor)) == 0
 
@@ -97,3 +97,37 @@ def test_what_is_not_a_kickboard(bad):
 def test_what_is_removed_is_reported_per_facet():
     removed = removed_as_floor(*MAT, [KICK])
     assert set(removed) == {"k"} and removed["k"] > 0.2
+
+
+def test_level_surface_reaching_less_than_45_cm_from_the_wall_stays_whatever_its_size():
+    assert dropped(level(0.2, 0.2, 0.0, 1.2, 0.43)) == 0
+    assert dropped(level(0.2, 0.2, 0.0, 1.2, 0.60)) > 0.7
+
+
+def test_only_level_surface_goes():
+    V, T = level(0.1, 0.2, 0.0, 1.6, 1.5)
+    V = V.copy()
+    V[:, 1] = 0.35 - 0.2 * V[:, 2] / 1.5  # still gentle: goes
+    assert dropped((V, T)) > 0.8
+    steep = level(0.1, 0.2, 0.0, 1.6, 0.9)[0].copy()
+    steep[:, 1] = 0.35 - steep[:, 2] * 0.35 / 0.45  # 38 degrees: stays, though large and far reaching
+    steep[:, 1] = np.maximum(steep[:, 1], -10)
+    assert dropped((steep, level(0.1, 0.2, 0.0, 1.6, 0.9)[1])) == 0
+
+
+def test_a_separate_ledge_does_not_go_with_the_mat():
+    (V1, T1), (V2, T2) = level(0.1, 0.1, 0.0, 0.8, 1.5), level(1.2, 0.25, 0.0, 0.7, 0.3)
+    V, T = np.concatenate([V1, V2]), np.concatenate([T1, T2 + len(V1)])
+    gone = floor_triangles(V, T, [KICK])
+    assert gone[:len(T1)].mean() > 0.8 and not gone[len(T1):].any()
+
+
+def test_a_ledge_past_the_end_of_the_wall_counts_as_near_it():
+    assert dropped(level(1.2, 0.2, 0.0, 0.9, 0.3)) == 0  # ends 10 cm beside the kickboard
+    second = facet("k2", (2.15, 0, 0), (1, 0, 0), (0, 1, 0), 2.0, 0.4)
+    assert dropped(level(1.6, 0.2, 0.0, 0.9, 0.3), (KICK, second)) == 0  # across a 15 cm gap
+
+
+def test_surface_far_from_the_first_facet_but_on_another_one_stays():
+    other = facet("o", (4, 0, 0), (1, 0, 0), (0, 1, 0), 2.0, 2.0)
+    assert dropped(level(4.2, 0.2, 0.0, 1.2, 0.4), (KICK, other)) == 0
