@@ -1,4 +1,5 @@
-"""scan-process <package-dir> --out <dir> [--gpu-pc] [--wall-model model.json] [--ground-truth dir] [--photos ...]
+"""scan-process <package-dir> --out <dir> [--gpu-pc] [--wall-model model.json [--place-by-markers]]
+    [--reference first-scan/facets] [--ground-truth dir] [--photos ...]
 
 Runs the stages in order. Each stage writes <out>/<stage>/ and, when it finished, a marker
 <out>/.done/<stage>.json with its stats and runtime; a rerun skips finished stages
@@ -13,7 +14,7 @@ from pathlib import Path
 from . import bench, stages
 from .package import ScanPackage
 
-ORDER = ["keyframes", "sfm", "poses", "eval-poses", "dense", "surface", "eval-surface", "facets", "ortho", "photos",
+ORDER = ["keyframes", "sfm", "poses", "eval-poses", "dense", "surface", "eval-surface", "facets", "place", "ortho", "photos",
          "photo-lens", "panels", "report", "viewer"]
 
 
@@ -23,6 +24,10 @@ def parse(argv=None):
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--gpu-pc", action="store_true", help="run COLMAP (SfM, MVS) on the GPU PC over ssh")
     p.add_argument("--wall-model", type=Path, help="wall geometry model.json; without it the facets stage finds the surfaces in the scan")
+    p.add_argument("--reference", type=Path, help="facets/ folder of this wall's first scan: place this scan on it "
+                   "(size adjusted); a doubtful match stops the run")
+    p.add_argument("--place-by-markers", action="store_true", help="place --wall-model by its marker sheets in this "
+                   "scan (size adjusted, angles from the phone's up); a doubtful fit stops the run")
     p.add_argument("--ground-truth", type=Path, help="Attic model dir (model.json, splat) for evaluation only")
     p.add_argument("--photos", type=Path, nargs="+", help="still photos of the wall (files or folders; HEIC, JPEG):"
                    " registered, used as colour reference and as photo-view panels")
@@ -32,7 +37,12 @@ def parse(argv=None):
                    help="web mesh: take floor and mats out in front of a low kickboard (off by default; check the result:"
                         " it can also take a volume level with the mat or sloping into it, and level ledges over 45 cm deep)")
     p.add_argument("--keep-remote", action="store_true", help="keep the job's data on the PC")
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if args.place_by_markers and not args.wall_model:
+        p.error("--place-by-markers needs --wall-model (the marker model to place)")
+    if args.reference and args.wall_model:
+        p.error("--reference places this scan's own surfaces on the first scan's: leave out --wall-model")
+    return args
 
 
 def finished(marker: Path, fn, ctx) -> bool:
@@ -49,7 +59,8 @@ def main(argv=None):
     done.mkdir(parents=True, exist_ok=True)
     package = ScanPackage.open(args.package)
     ctx = stages.Context(package=package, out=out, gpu_pc=args.gpu_pc, wall_model=args.wall_model,
-                         ground_truth=args.ground_truth, keep_remote=args.keep_remote, remove_floor=args.remove_floor, photos=args.photos)
+                         ground_truth=args.ground_truth, keep_remote=args.keep_remote, remove_floor=args.remove_floor, photos=args.photos,
+                         reference=args.reference, place_by_markers=args.place_by_markers)
     todo = [args.only] if args.only else ORDER[ORDER.index(args.start):] if args.start else ORDER
     forced = bool(args.start or args.only)
     iteration = bench.iteration_id()

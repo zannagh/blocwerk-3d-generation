@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import align, dense, keyframes, ortho, panels, photo_lens, photos, photos_io, report, sfm, surface, viewer, viewer_store
 from .findfacets import run as findfacets
+from .placing import run as placing
 from .package import ScanPackage
 from .runner import LocalRunner, PcRunner
 
@@ -23,6 +24,8 @@ class Context:
     remote_peaks: dict | None = None
     photos: list[Path] | None = None
     remove_floor: bool = False
+    reference: Path | None = None  # the facets/ folder of the wall's first scan
+    place_by_markers: bool = False
 
     def dir(self, name: str) -> Path:
         d = self.out / name
@@ -145,6 +148,15 @@ def panel_inputs(ctx: Context):
 @stage("facets", applies=lambda ctx: ctx.wall_model is None)
 def run_facets(ctx: Context) -> dict:
     return findfacets.run(ctx.out)
+
+
+def place_inputs(ctx: Context):
+    return placing.inputs(ctx.reference, ctx.wall_model, ctx.place_by_markers)
+
+
+@stage("place", applies=lambda ctx: place_inputs(ctx) is not None, inputs=place_inputs)
+def run_place(ctx: Context) -> dict:
+    return placing.stage(ctx.out, ctx.reference, ctx.wall_model)
 
 
 @stage("ortho", inputs=model_input)
