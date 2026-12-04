@@ -73,7 +73,7 @@ class PcRunner:
         self._read_peaks(log_path)
 
     def _read_peaks(self, log_path: Path):
-        lines = [x for x in log_path.read_text(errors="ignore").splitlines() if x.startswith("PEAKS ")]
+        lines = [x for x in log_path.read_text(errors="ignore", encoding="utf-8").splitlines() if x.startswith("PEAKS ")]
         parts = lines[-1].split()[1:] if lines else []
         if len(parts) == 2:
             self.peaks["vram_mib"] = max(self.peaks.get("vram_mib", 0), int(parts[0]))
@@ -104,7 +104,7 @@ def _run(command: list[str], cwd: Path | None = None, log: Path | None = None):
     if log is None:
         subprocess.run(command, cwd=cwd, check=True)
     else:
-        with open(log, "a") as handle:
+        with open(log, "a", encoding="utf-8") as handle:
             handle.write(f"$ {' '.join(command)}\n")
             handle.flush()
             subprocess.run(command, cwd=cwd, check=True, stdout=handle, stderr=subprocess.STDOUT)

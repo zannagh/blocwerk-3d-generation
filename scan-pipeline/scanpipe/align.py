@@ -179,5 +179,5 @@ def write_poses(package, poses, focal_ratio, key_set, path: Path, stats: dict):
            "convention": "camera-to-world 4x4, column-major; ARKit camera axes (x right, y up, looks along -z); "
                          "ARKit world (gravity +y), metres at LiDAR scale; intrinsics in video pixels",
            "stats": stats, "frames": rows}
-    with open(path, "w") as handle:
+    with open(path, "w", encoding="utf-8") as handle:
         json.dump(doc, handle)

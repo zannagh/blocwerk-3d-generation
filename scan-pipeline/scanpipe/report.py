@@ -21,7 +21,7 @@ MAX_PX = 1600
 def load_stats(out: Path) -> dict:
     stats = {}
     for p in sorted((out / ".done").glob("*.json")):
-        with open(p) as handle:
+        with open(p, encoding="utf-8") as handle:
             stats[p.stem] = json.load(handle)
     return stats
 
@@ -88,7 +88,7 @@ def run(ctx) -> dict:
         save_small(cv2.imread(str(p)), renders / (p.stem + ".jpg"), 800)
     fit_path = ortho / "facets-world.json"
     if fit_path.exists() and ctx.wall_model:
-        M = np.array(json.load(open(fit_path))["model_to_world"])
+        M = np.array(json.load(open(fit_path, encoding="utf-8"))["model_to_world"])
         main = facet_model.transform(facet_model.load_facets(ctx.wall_model), M)[0]
         mesh = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
         relief, height = relief_map(mesh, main)
@@ -101,6 +101,6 @@ def run(ctx) -> dict:
     doc = {"scanId": ctx.package.scan_id, "stages": stats,
            "runtime_s": {k: v["seconds"] for k, v in stats.items()},
            "hosts": {k: v["host"] for k, v in stats.items()}}
-    with open(out / "stats.json", "w") as handle:
+    with open(out / "stats.json", "w", encoding="utf-8") as handle:
         json.dump(doc, handle, indent=1)
     return {"renders": sorted(p.name for p in renders.iterdir()), "web_mesh": web}

@@ -96,11 +96,11 @@ def cameras_digest(out: Path) -> str | None:
 
 def run(out: Path, wall_model: Path) -> dict:
     path = out / "photos" / "photos.json"
-    doc = json.loads(path.read_text())
+    doc = json.loads(path.read_text(encoding="utf-8"))
     names = list(doc["photos"])
     if not names:
         return {"photos": 0}
-    M = np.array(json.load(open(out / "ortho" / "facets-world.json"))["model_to_world"])
+    M = np.array(json.load(open(out / "ortho" / "facets-world.json", encoding="utf-8"))["model_to_world"])
     textures = load_textures(out / "ortho", facet_model.transform(facet_model.load_facets(wall_model), M))
     scene = o3d.t.geometry.RaycastingScene()
     scene.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(
@@ -117,5 +117,5 @@ def run(out: Path, wall_model: Path) -> dict:
         over = [f for f, (old, new, _) in rows.items() if (new if changed else old) > DESIGN_PX]
         entry["lens"] = {"refined": changed, "rounds": history, "facet_px_old_new_n": rows, "faces_over_5px": over}
         result[name] = entry["lens"]
-    path.write_text(json.dumps(doc, indent=1))
+    path.write_text(json.dumps(doc, indent=1), encoding="utf-8")
     return result

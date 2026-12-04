@@ -42,7 +42,7 @@ class ScanPackage:
     @classmethod
     def open(cls, root) -> "ScanPackage":
         root = Path(root).expanduser().resolve()
-        with open(root / "manifest.json") as handle:
+        with open(root / "manifest.json", encoding="utf-8") as handle:
             return cls(root, json.load(handle))
 
     @property

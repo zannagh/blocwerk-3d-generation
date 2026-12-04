@@ -4,7 +4,7 @@ import socket
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import align, dense, keyframes, ortho, panels, photo_lens, photos, photos_io, report, sfm, surface
+from . import align, dense, keyframes, ortho, panels, photo_lens, photos, photos_io, report, sfm, surface, viewer, viewer_store
 from .package import ScanPackage
 from .runner import LocalRunner, PcRunner
 
@@ -56,11 +56,21 @@ def camera_inputs(ctx: Context):
     return {"photos": photo_inputs(ctx), "cameras": photo_lens.cameras_digest(ctx.out)} if ctx.photos else None
 
 
-def stage(name: str, applies=lambda ctx: True, inputs=lambda ctx: None):
-    """`inputs(ctx)` is stored in the stage's .done marker; a rerun skips the stage only if it is unchanged."""
+def viewer_inputs(ctx: Context):
+    """The cameras and everything the tiles are rendered from."""
+    if not ctx.photos or not ctx.wall_model or not (ctx.out / "surface" / "mesh.ply").exists():
+        return None
+    return {**camera_inputs(ctx), "scan": viewer_store.stamps(ctx.out, ctx.wall_model),
+            "web": viewer_store.digests(ctx.out, viewer_store.WEB)}
+
+
+def stage(name: str, applies=lambda ctx: True, inputs=lambda ctx: None, intact=lambda ctx: True):
+    """`inputs(ctx)` is stored in the stage's .done marker; a rerun skips the stage only if it is unchanged and
+    `intact(ctx)` still finds what the stage wrote."""
     def wrap(fn):
         fn.applies = applies
         fn.inputs = inputs
+        fn.intact = intact
         STAGES[name] = fn
         return fn
     return wrap
@@ -136,4 +146,10 @@ def run_panels(ctx: Context) -> dict:
 @stage("report")
 def run_report(ctx: Context) -> dict:
     return report.run(ctx)
+
+
+@stage("viewer", applies=lambda ctx: bool(ctx.photos) and ctx.wall_model is not None, inputs=viewer_inputs,
+       intact=lambda ctx: viewer_store.complete(ctx.out / "viewer"))
+def run_viewer(ctx: Context) -> dict:
+    return viewer.run(ctx.package, ctx.out, ctx.wall_model)
 

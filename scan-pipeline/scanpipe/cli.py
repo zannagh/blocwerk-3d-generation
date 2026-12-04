@@ -14,7 +14,7 @@ from . import bench, stages
 from .package import ScanPackage
 
 ORDER = ["keyframes", "sfm", "poses", "eval-poses", "dense", "surface", "eval-surface", "ortho", "photos", "photo-lens",
-         "panels", "report"]
+         "panels", "report", "viewer"]
 
 
 def parse(argv=None):
@@ -36,10 +36,10 @@ def parse(argv=None):
 
 
 def finished(marker: Path, fn, ctx) -> bool:
-    """A stage with a .done marker is finished if the inputs it ran with are the current ones."""
+    """A stage is finished if its .done marker's inputs are the current ones and its output is whole."""
     if not marker.exists():
         return False
-    return json.loads(marker.read_text()).get("inputs") == fn.inputs(ctx)
+    return json.loads(marker.read_text(encoding="utf-8")).get("inputs") == fn.inputs(ctx) and fn.intact(ctx)
 
 
 def main(argv=None):
@@ -63,12 +63,13 @@ def main(argv=None):
             print(f"[{name}] not applicable, skipped", flush=True)
             continue
         print(f"[{name}] running", flush=True)
+        marker.unlink(missing_ok=True)  # a run that fails leaves the stage unfinished
         start = time.time()
         ctx.remote_peaks = None
         stats = fn(ctx)
         seconds = round(time.time() - start, 1)
         row = bench.record(out, iteration, name, seconds, ctx.host_of(name) == "gpu-pc", stats, ctx.remote_peaks)
-        with open(marker, "w") as handle:
+        with open(marker, "w", encoding="utf-8") as handle:
             json.dump({"stage": name, "seconds": seconds, "host": ctx.host_of(name), "iteration": iteration,
                        "inputs": fn.inputs(ctx), "benchmark": row, "stats": stats}, handle, indent=1)
         print(f"[{name}] finished in {seconds:.0f} s: {json.dumps(stats)[:400]}", flush=True)
