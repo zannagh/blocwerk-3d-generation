@@ -15,7 +15,8 @@ import numpy as np
 import open3d as o3d
 
 from . import facets as facet_model, webmesh_atlas, webmesh_exposure, webmesh_gltf
-from .webmesh_facets import owners
+from .webmesh_facets import owners, removed_as_floor
+from .webmesh_floor import kickboard
 
 SMALL_PIECE = 100  # side-facet fragments with fewer triangles are dropped
 QUALITIES = (85, 80, 75, 70, 65, 60)
@@ -90,7 +91,10 @@ def run(out: Path, wall_model: Path, triangles: int = 780000, texture_px: int = 
     dst = out / "web"
     dst.mkdir(exist_ok=True)
     facets, images = textured_facets(out, wall_model)
-    mesh = crop(o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply")), facets)
+    dense = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
+    removed = removed_as_floor(*arrays(dense), facets)
+    print(f"floor filter: {'removed m2 per facet ' + str(removed) if kickboard(facets) else 'off, no low kickboard'}")
+    mesh = crop(dense, facets)
     mesh = mesh.simplify_quadric_decimation(triangles)
     mesh.remove_unreferenced_vertices()
     owner = without_crumbs(mesh, owners(*arrays(mesh), facets))
@@ -103,6 +107,7 @@ def run(out: Path, wall_model: Path, triangles: int = 780000, texture_px: int = 
     (dst / "mesh.gltf.json").write_text(json.dumps(doc, separators=(",", ":")))
     return {"triangles": len(idx), "vertices": len(pos), "texture_px": list(atlas.shape[1::-1]),
             "jpeg_quality": quality, "side_facet_sampling": others,
+            "floor_filter": "on" if kickboard(facets) else "off: no low kickboard", "floor_removed_m2": removed,
             "facet_gains_bgr": {f.fid: gains[i].tolist() for i, f in enumerate(facets)},
             "facet_triangles": {f.fid: int((owner == i).sum()) for i, f in enumerate(facets)},
             "mb": round(sum(p.stat().st_size for p in dst.iterdir()) / 2 ** 20, 2)}

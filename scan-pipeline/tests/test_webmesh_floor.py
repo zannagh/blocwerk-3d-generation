@@ -1,7 +1,8 @@
 import numpy as np
 
 from scanpipe.facets import Facet
-from scanpipe.webmesh_floor import floor_triangles
+from scanpipe.webmesh_facets import removed_as_floor
+from scanpipe.webmesh_floor import floor_triangles, kickboard
 
 
 def facet(fid, origin, u, v, a1, b1):
@@ -46,3 +47,35 @@ def test_plywood_and_markers_on_the_kickboard_stay():
 
 def test_a_large_level_surface_high_up_is_not_floor():
     assert dropped(*level(0.2, 1.5, 0.45, 0.3)) == 0.0
+
+
+TALL = facet("w", (0, 0, 0), (1, 0, 0), (0, 1, 0), 2.0, 2.0)  # an upright wall down to the floor: no kickboard
+
+
+def test_without_a_kickboard_volumes_near_the_floor_stay():
+    assert kickboard([TALL]) is None
+    face = np.array([(0.5, 0.1, 0.10), (0.7, 0.1, 0.10), (0.5, 0.3, 0.10)])  # a volume face 10 cm out
+    assert not floor_triangles(face, np.array([[0, 1, 2]]), [TALL]).any()
+    assert not floor_triangles(*level(0.3, 0.25, 0.12, 0.25), [TALL]).any()  # the top of a ledge
+
+
+def test_only_the_zone_in_front_of_the_kickboard_is_filtered():
+    V, T = level(2.4, 0.1, 0.45, 0.3)  # beside the kickboard
+    assert not floor_triangles(V, T, [KICK]).any()
+
+
+def test_what_the_overhanging_wall_starts_at_limits_the_zone():
+    n = np.array((0.0, -0.7071, 0.7071))
+    main = Facet("m", "m", np.array((0.0, 0.25, 0.0)), np.array((1.0, 0, 0)), np.array((0.0, 0.7071, 0.7071)), n,
+                 0.0, 2.0, 0.0, 2.0)
+    assert dropped_with([KICK, main], level(0.2, 0.3, 0.45, 0.3)) == 0.0
+    assert dropped_with([KICK, main], level(0.2, 0.2, 0.45, 0.3)) == 1.0
+
+
+def dropped_with(facets, mesh):
+    return floor_triangles(*mesh, facets).mean()
+
+
+def test_what_is_removed_is_reported_per_facet():
+    V, T = level(0.2, 0.2, 0.2, 0.15)
+    assert removed_as_floor(V, T, [KICK]) == {"k": 0.02}
