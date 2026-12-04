@@ -55,9 +55,7 @@ def reset(out: Path, runner):
     (out / "db.db").unlink(missing_ok=True)
     if (out / "sparse").exists():
         shutil.rmtree(out / "sparse")
-    if runner.gpu:
-        runner.cleanup()
-        runner.ssh(f"New-Item -ItemType Directory -Force -Path '{runner.remote}' | Out-Null")
+    runner.reset()
 
 
 @dataclass

@@ -22,13 +22,14 @@ venv/bin/scan-process <package-dir> --out <dir> [--gpu-pc] [--wall-model model.j
 | Option | Meaning |
 |---|---|
 | `--gpu-pc` | Run COLMAP (SfM and patch-match MVS) on the GPU PC over `ssh pc`. Without it SfM runs on the local CPU (slow: about 3 s per keyframe for features) and the dense stage is skipped (patch match needs CUDA); the surface is then LiDAR only. |
+| `--colmap-image` | Run COLMAP (SfM, patch-match MVS and the `surface` stage's Poisson mesher) in this CUDA Docker image on this machine, for Linux or a WSL distro (`docker.exe` of Docker Desktop is used when the distro has no `docker`; `SCAN_DOCKER` names another client). Needs the NVIDIA runtime. The image is not pulled: `docker pull colmap/colmap:<tag>` first (checked: the options used exist in `20261109.9263`, COLMAP 4.3.0.dev0). Each job's files go into its own volume. |
 | `--wall-model` | The wall's geometry model (`model.json` from the web app). Its facets define the orthophotos. Without it the `facets` stage finds the wall's surfaces in the scan. |
 | `--place-by-markers` | With `--wall-model`: the `place` stage places that model in this scan by its marker sheets (size adjusted). The angles then come from the phone's up. A doubtful fit stops the run. |
 | `--reference` | The `facets/` folder of this wall's first scan. The `place` stage places this scan on it by its surface (size adjusted), so hold positions of both scans share one frame. A doubtful match stops the run. Not with `--wall-model`. |
 | `--ground-truth` | Evaluation only: a marker-solved wall model directory (`model.json` with markers, `splat.json`, `files/*.spz`). Adds marker reprojection, revisit misregistration and surface/hold metrics to `stats.json`. Never used to compute poses, surface or orthophotos. |
 | `--photos` | Optional still photos of the wall (HEIC, JPEG, PNG; files or folders), e.g. wide-angle shots from where people stand. Registered into the scan, used as the colour and exposure reference of the panels, and each adds a level "photo view" panel. HEIC needs `pillow-heif` or macOS `sips`. |
 | `--from <stage>` / `--only <stage>` | Rerun from a stage / just one stage. Every finished stage leaves `<out>/.done/<stage>.json`; a plain rerun skips those. |
-| `--keep-remote` | Keep the job's files on the PC. |
+| `--keep-remote` | Keep the job's files on the PC or in its Docker volume. |
 
 `ffmpeg` must be on PATH. Locally COLMAP 4.2 must be on PATH (`brew install colmap`). On the PC the
 official portable COLMAP 4.2.1 CUDA build is expected in `C:\BlocwerkScans\tools\colmap` (nothing

@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pycolmap
 
+from . import dense_maps
 from .align import load_model
 from .geometry import rotation_angle_deg
 
@@ -45,7 +46,12 @@ def export_model(sparse: Path, M: np.ndarray, keep_frames: set[int], dst: Path) 
     return rec.num_reg_images()
 
 
-def run(out: Path, runner, max_image_size: int = 1600, max_views: int = 400, iterations: int = 3) -> dict:
+def run(out: Path, runner, max_image_size: int = 1600, max_views: int = 400, iterations: int = 3,
+        resume: bool = False) -> dict:
+    """`resume` keeps the job's earlier depth maps (after a cut-off run) and redoes only the empty or truncated ones;
+    otherwise the job starts empty, so nothing of an earlier run is read."""
+    if not resume:
+        runner.reset()
     dense = runner.workdir
     key = np.load(out / "keyframe-poses.npz")
     with open(out / "keyframes" / "keyframes.json", encoding="utf-8") as handle:
@@ -65,16 +71,22 @@ def run(out: Path, runner, max_image_size: int = 1600, max_views: int = 400, ite
             link.symlink_to(out / "keyframes" / "images" / link.name)
     n = export_model(out / "sfm" / "sparse", key["M"], set(int(f) for f in views), dense / "sparse")
     if not runner.gpu:
-        raise RuntimeError("patch-match stereo needs CUDA: run with --gpu-pc")
+        raise RuntimeError("patch-match stereo needs CUDA: run with --gpu-pc or --colmap-image")
     runner.push("images", "sparse")
     mvs = f"mvs{max_image_size}"
     runner.colmap("image_undistorter", "--image_path", "images", "--input_path", "sparse",
                   "--output_path", mvs, "--max_image_size", str(max_image_size), log="dense.log")
+    names = [f"f{f:06d}.jpg" for f in views]
+    checked = hasattr(runner, "sizes")  # the PC runner does not list its files
+    if resume and checked:
+        print(f"[dense] resuming: {dense_maps.drop_broken(runner, mvs, names)} broken map(s) dropped", flush=True)
     runner.colmap("patch_match_stereo", "--workspace_path", mvs,
                   "--PatchMatchStereo.num_iterations", str(iterations),
                   "--PatchMatchStereo.max_image_size", str(max_image_size),
                   "--PatchMatchStereo.depth_min", "0.2", "--PatchMatchStereo.depth_max", "4.5",
                   "--PatchMatchStereo.geom_consistency", "1", log="dense.log")
+    if checked:
+        dense_maps.require_whole(runner, mvs, names)
     runner.colmap("stereo_fusion", "--workspace_path", mvs, "--output_path", f"{mvs}/fused.ply",
                   "--StereoFusion.min_num_pixels", "3", "--StereoFusion.max_depth_error", "0.01",
                   log="dense.log")
