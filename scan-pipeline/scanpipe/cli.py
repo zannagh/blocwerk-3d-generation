@@ -27,6 +27,9 @@ def parse(argv=None):
                    " registered, used as colour reference and as photo-view panels")
     p.add_argument("--from", dest="start", choices=ORDER, help="rerun from this stage")
     p.add_argument("--only", choices=ORDER, help="run just this stage")
+    p.add_argument("--remove-floor", action="store_true",
+                   help="web mesh: take floor and mats out in front of a low kickboard (off by default; check the result:"
+                        " it can also take a volume level with the mat or sloping into it, and level ledges over 45 cm deep)")
     p.add_argument("--keep-remote", action="store_true", help="keep the job's data on the PC")
     return p.parse_args(argv)
 
@@ -45,7 +48,7 @@ def main(argv=None):
     done.mkdir(parents=True, exist_ok=True)
     package = ScanPackage.open(args.package)
     ctx = stages.Context(package=package, out=out, gpu_pc=args.gpu_pc, wall_model=args.wall_model,
-                         ground_truth=args.ground_truth, keep_remote=args.keep_remote, photos=args.photos)
+                         ground_truth=args.ground_truth, keep_remote=args.keep_remote, remove_floor=args.remove_floor, photos=args.photos)
     todo = [args.only] if args.only else ORDER[ORDER.index(args.start):] if args.start else ORDER
     forced = bool(args.start or args.only)
     iteration = bench.iteration_id()

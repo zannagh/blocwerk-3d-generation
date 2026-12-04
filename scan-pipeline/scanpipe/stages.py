@@ -21,6 +21,7 @@ class Context:
     keep_remote: bool = False
     remote_peaks: dict | None = None
     photos: list[Path] | None = None
+    remove_floor: bool = False
 
     def dir(self, name: str) -> Path:
         d = self.out / name
