@@ -7,10 +7,12 @@ import cv2
 import numpy as np
 import open3d as o3d
 
+from .photo_lens import DESIGN_PX
+from .photo_lens_fit import FACE_MATCHES
 from .photo_lens_view import BEHIND, FRONT
 
 STEP = 8.0  # about this many photo px between the rays that find the faces
-MIN_RAYS = 4  # fewer hits than this are not a face the photo shows
+MIN_RAYS = 4  # a good face needs this many hits; any other is listed from its first, to protect its neighbours
 SIMPLIFY = 2.0  # px
 
 
@@ -46,9 +48,10 @@ def outline(x, y, cw: float, ch: float, width: int, height: int) -> list:
 
 
 def error_of(lens: dict | None, fid: str) -> float | None:
-    """The face's median error in photo px with the stored camera; None where the lens stage did not measure it."""
+    """The face's median error in photo px with the stored camera; None where the lens stage did not measure it or
+    had fewer than FACE_MATCHES patches."""
     row = (lens or {}).get("facet_px_old_new_n", {}).get(fid)
-    return None if row is None else row[1 if lens["refined"] else 0]
+    return None if row is None or row[2] < FACE_MATCHES else row[1 if lens["refined"] else 0]
 
 
 def faces(cam, scene, facets, lens: dict | None) -> list[dict]:
@@ -56,8 +59,9 @@ def faces(cam, scene, facets, lens: dict | None) -> list[dict]:
     owner, xs, ys, cw, ch = owners(cam, scene, facets)
     out = []
     for i, f in enumerate(facets):
-        on = owner == i
-        if on.sum() >= MIN_RAYS:
-            out.append({"id": f.fid, "errorPx": error_of(lens, f.fid),
+        on, error = owner == i, error_of(lens, f.fid)
+        needed = MIN_RAYS if error is not None and error <= DESIGN_PX else 1
+        if on.sum() >= needed:
+            out.append({"id": f.fid, "errorPx": error,
                         "outline": outline(xs[on], ys[on], cw, ch, cam.width, cam.height)})
     return out
