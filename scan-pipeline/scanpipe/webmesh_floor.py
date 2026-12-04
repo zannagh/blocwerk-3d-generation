@@ -1,5 +1,8 @@
 """Floor and mats in front of a wall with a kickboard: they lie inside the facets' slabs but are not the wall.
 
+Off unless asked for (--remove-floor): look at the result. It still takes a volume whose top is level with the mat
+or slopes down into it at 30 degrees or less, and a level ledge more than MAT_REACH deep and over MAT_AREA.
+
 When in doubt the mat stays: losing a hold or a volume is worse. So only level, upward-facing surface goes, only
 below MAT_HEIGHT, only as part of a connected level piece that is large (MAT_AREA) and reaches far from every wall
 surface (MAT_REACH), as a mat or the floor does and nothing mounted on a wall does; and never what lies within
@@ -18,7 +21,6 @@ LEVEL = 0.85  # cosine to straight up
 MAT_AREA = 0.25  # m2: far more than the level top of a hold, a rail or a volume
 MAT_REACH = 0.45  # m from every wall surface: deeper than anything mounted on a wall
 KEEP = 0.04  # m: this close to a wall surface nothing is removed
-MARGIN = 0.06  # m beyond a facet's extent still counts as its surface
 KICK_HEIGHT, KICK_WIDTH, UPRIGHT, ON_FLOOR = 0.6, 1.0, 0.3, 0.05  # m, m, cosine to up, m: what counts as a kickboard
 
 
@@ -42,12 +44,13 @@ def kickboard(facets):
 
 
 def wall_distance(points, facets) -> np.ndarray:
-    """Distance of each point to the nearest wall surface that lies behind or before it; inf beside all of them."""
+    """Distance of each point to the nearest point of any wall surface (the facets' rectangles)."""
     out = np.full(len(points), np.inf)
     for f in facets:
         a, b, n = f.to_abn(points)
-        inside = (a > f.a0 - MARGIN) & (a < f.a1 + MARGIN) & (b > f.b0 - MARGIN) & (b < f.b1 + MARGIN)
-        out[inside] = np.minimum(out[inside], np.abs(n[inside]))
+        beside_a = np.maximum(np.maximum(f.a0 - a, a - f.a1), 0)
+        beside_b = np.maximum(np.maximum(f.b0 - b, b - f.b1), 0)
+        out = np.minimum(out, np.sqrt(n * n + beside_a * beside_a + beside_b * beside_b))
     return out
 
 

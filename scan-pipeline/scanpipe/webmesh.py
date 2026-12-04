@@ -31,11 +31,11 @@ def arrays(mesh):
     return np.asarray(mesh.vertices), np.asarray(mesh.triangles)
 
 
-def crop(mesh, facets):
-    """The triangles that belong to any of the facets."""
+def crop(mesh, facets, floor: bool = False):
+    """The triangles that belong to any of the facets; with `floor`, floor and mats taken out."""
     V, T = arrays(mesh)
     m = o3d.geometry.TriangleMesh(mesh)
-    m.remove_triangles_by_mask(owners(V, T, facets) < 0)
+    m.remove_triangles_by_mask(owners(V, T, facets, floor) < 0)
     m.remove_unreferenced_vertices()
     return m
 
@@ -87,17 +87,18 @@ def write_texture(path: Path, atlas, main, max_main_bytes: int) -> int:
 
 
 def run(out: Path, wall_model: Path, triangles: int = 780000, texture_px: int = 3200,
-        max_main_texture_bytes: int = 1_000_000) -> dict:
+        max_main_texture_bytes: int = 1_000_000, remove_floor: bool = False) -> dict:
     dst = out / "web"
     dst.mkdir(exist_ok=True)
     facets, images = textured_facets(out, wall_model)
     dense = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
-    removed = removed_as_floor(*arrays(dense), facets)
-    print(f"floor filter: {'removed m2 per facet ' + str(removed) if kickboard(facets) else 'off, no low kickboard'}")
-    mesh = crop(dense, facets)
+    state = "off" if not remove_floor else "on" if kickboard(facets) else "asked for, but no low kickboard"
+    removed = removed_as_floor(*arrays(dense), facets) if state == "on" else {}
+    print(f"floor filter: {state}" + (f", removed m2 per facet {removed}" if state == "on" else ""))
+    mesh = crop(dense, facets, remove_floor)
     mesh = mesh.simplify_quadric_decimation(triangles)
     mesh.remove_unreferenced_vertices()
-    owner = without_crumbs(mesh, owners(*arrays(mesh), facets, floor=False))  # the floor went from the dense mesh
+    owner = without_crumbs(mesh, owners(*arrays(mesh), facets))  # any floor filtering was done on the dense mesh
     images, gains = webmesh_exposure.match(images, facets, *arrays(mesh), owner)
     atlas, charts, others = webmesh_atlas.build(images, texture_px)
     x, y, w, h = charts[0]
@@ -107,7 +108,7 @@ def run(out: Path, wall_model: Path, triangles: int = 780000, texture_px: int = 
     (dst / "mesh.gltf.json").write_text(json.dumps(doc, separators=(",", ":")))
     return {"triangles": len(idx), "vertices": len(pos), "texture_px": list(atlas.shape[1::-1]),
             "jpeg_quality": quality, "side_facet_sampling": others,
-            "floor_filter": "on" if kickboard(facets) else "off: no low kickboard", "floor_removed_m2": removed,
+            "floor_filter": state, "floor_removed_m2": removed,
             "facet_gains_bgr": {f.fid: gains[i].tolist() for i, f in enumerate(facets)},
             "facet_triangles": {f.fid: int((owner == i).sum()) for i, f in enumerate(facets)},
             "mb": round(sum(p.stat().st_size for p in dst.iterdir()) / 2 ** 20, 2)}

@@ -163,3 +163,10 @@ def test_triangles_join_vertices_of_one_surface_and_face_out(tmp_path):
     size = np.linalg.norm(normal, axis=1)
     assert (normal[on_main & ~on_side, 2] > 0.9 * size[on_main & ~on_side]).all()
     assert (normal[on_side & ~on_main, 0] > 0.9 * size[on_side & ~on_main]).all()
+
+
+def test_the_floor_filter_is_off_unless_asked_for(tmp_path):
+    written(tmp_path)
+    assert webmesh.run(tmp_path, tmp_path / "model.json", triangles=300, texture_px=200)["floor_filter"] == "off"
+    asked = webmesh.run(tmp_path, tmp_path / "model.json", triangles=300, texture_px=200, remove_floor=True)
+    assert asked["floor_filter"] == "asked for, but no low kickboard"
