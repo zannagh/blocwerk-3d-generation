@@ -132,7 +132,8 @@ def main(argv=None):
     image = facet_image(args.pipeline / "ortho", args.facet, hm) if args.colour else None
     kept = refine(hm, dets, cameras, facet, rules, image)
     if args.image_outlines:
-        fuse_outlines(hm, kept, json.loads(args.image_outlines.read_text()))
+        counts = fuse_outlines(hm, kept, json.loads(args.image_outlines.read_text()))
+        print("image outlines: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in counts.items()))
     if args.patches:
         write_patches(args, hm, kept, facet)
     args.out.write_text(json.dumps({"version": 1, "facet": args.facet, "holds": [row(d) for d in kept]}))

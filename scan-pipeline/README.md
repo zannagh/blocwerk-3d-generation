@@ -76,7 +76,9 @@ a vote taken from many video frames. Use one of `--min-views` and `--min-support
 
 `--image-outlines FILE` takes outlines traced in the image, `{id: {"outlineMm": [[a, b], ...], "sure": true}}`, and fuses
 them with the 3D shape: the image outline is kept within 16 mm of the 3D shape and off its neighbours, and smoothed.
-With `"sure": false` (the tracer only guessed) the 3D shape is used. Off by default. On two scans of one wall this was
+With `"sure": false` (the tracer only guessed) the 3D shape is used. Where nothing can be fused (outline elsewhere, on
+a neighbour, or no 3D shape) the hold keeps its 3D outline; one without takes the image outline only when sure and on
+the hold. Ids are compared as text, repeated ids are refused, and the counts are printed. Off by default. On two scans of one wall this was
 about as accurate as the image outline alone, not better.
 
 `--patches FILE --scan-id ID` also writes a compact 3D patch per hold (a 2.5 mm height grid inside its outline plus
