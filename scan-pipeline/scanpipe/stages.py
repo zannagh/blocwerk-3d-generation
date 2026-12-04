@@ -2,7 +2,10 @@
 
 import hashlib
 import json
+import os
 import socket
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +33,7 @@ class Context:
     reference: Path | None = None  # the facets/ folder of the wall's first scan
     place_by_markers: bool = False
     colmap_image: str | None = None  # run COLMAP in this CUDA Docker image on this machine
+    resume_dense: bool = False  # keep the job's depth maps of a cut-off run, redo the broken ones
 
     def dir(self, name: str) -> Path:
         d = self.out / name
@@ -46,12 +50,15 @@ class Context:
         """COLMAP on this machine, in the image when one is given: what `surface` meshes with, also with --gpu-pc."""
         workdir = self.dir(name)
         if self.colmap_image:
-            out = hashlib.sha256(str(self.out).encode()).hexdigest()[:6]  # two runs of a scan keep their own volumes
+            out = hashlib.sha256(os.path.realpath(self.out).encode()).hexdigest()[:6]  # two runs of a scan keep their own volumes
             return DockerRunner(workdir, f"{self.package.scan_id[:8]}-{name}-{out}", self.colmap_image)
         return LocalRunner(workdir)
 
     def host_of(self, name: str) -> str:
-        return "gpu-pc" if self.gpu_pc and name in ("sfm", "dense") else socket.gethostname()
+        """Where the stage ran: gpu-pc, docker (COLMAP in the image on this machine) or this machine's name."""
+        if self.gpu_pc and name in ("sfm", "dense"):
+            return "gpu-pc"
+        return "docker" if self.colmap_image and name in ("sfm", "dense", "surface") else socket.gethostname()
 
     def placed(self) -> tuple[Path, Path] | None:
         """(placed model, placement) when `place` made them with this run's options; a placement from other options
@@ -130,6 +137,17 @@ def stage(name: str, applies=lambda ctx: True, inputs=lambda ctx: None, intact=l
     return wrap
 
 
+def release(runner, ctx: Context):
+    """Removes the job's data on the PC or in its volume unless --keep-remote. A removal that fails is logged, not
+    raised: in a `finally` it would hide the error that ended the stage."""
+    if ctx.keep_remote or not runner.gpu:
+        return
+    try:
+        runner.cleanup()
+    except (subprocess.CalledProcessError, OSError) as error:
+        print(f"[remote] could not remove the job's data (remove it by hand): {error}", file=sys.stderr, flush=True)
+
+
 @stage("keyframes")
 def run_keyframes(ctx: Context) -> dict:
     return keyframes.run(ctx.package, ctx.dir("keyframes"))
@@ -138,10 +156,11 @@ def run_keyframes(ctx: Context) -> dict:
 @stage("sfm")
 def run_sfm(ctx: Context) -> dict:
     runner = ctx.runner("sfm")
-    stats = sfm.run(ctx.package, ctx.dir("keyframes"), ctx.dir("sfm"), runner)
-    ctx.remote_peaks = runner.peaks
-    if runner.gpu and not ctx.keep_remote:
-        runner.cleanup()
+    try:
+        stats = sfm.run(ctx.package, ctx.dir("keyframes"), ctx.dir("sfm"), runner)
+        ctx.remote_peaks = runner.peaks
+    finally:
+        release(runner, ctx)
     return stats
 
 
@@ -159,20 +178,22 @@ def run_eval_poses(ctx: Context) -> dict:
 @stage("dense", applies=lambda ctx: ctx.gpu_pc or ctx.colmap_image is not None)
 def run_dense(ctx: Context) -> dict:
     runner = ctx.runner("dense")
-    stats = dense.run(ctx.out, runner)
-    ctx.remote_peaks = runner.peaks
-    if not ctx.keep_remote:
-        runner.cleanup()
+    try:
+        stats = dense.run(ctx.out, runner, resume=ctx.resume_dense)
+        ctx.remote_peaks = runner.peaks
+    finally:
+        release(runner, ctx)
     return stats
 
 
 @stage("surface")
 def run_surface(ctx: Context) -> dict:
     mesher = ctx.mesher()
-    stats = surface.run(ctx.package, ctx.out, mesher=mesher)
-    ctx.remote_peaks = mesher.peaks
-    if mesher.gpu and not ctx.keep_remote:
-        mesher.cleanup()
+    try:
+        stats = surface.run(ctx.package, ctx.out, mesher=mesher)
+        ctx.remote_peaks = mesher.peaks
+    finally:
+        release(mesher, ctx)
     return stats
 
 

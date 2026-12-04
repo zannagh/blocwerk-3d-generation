@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import tarfile
+import tempfile
 from pathlib import Path
 
 from .runner import read_peaks, run_logged
@@ -62,16 +63,26 @@ class DockerRunner:
 
     def push(self, *rel: str):
         command = self._container("tar", "-xf", "-", "-C", WORK, extra=("-i",))
-        process = subprocess.Popen(command, stdin=subprocess.PIPE)
-        try:
-            with tarfile.open(fileobj=process.stdin, mode="w|", dereference=True) as archive:
-                for r in rel:
-                    archive.add(self.workdir / r, arcname=Path(r).as_posix())
-        finally:
-            process.stdin.close()
-            code = process.wait()
-        if code:
-            raise subprocess.CalledProcessError(code, command)
+        with tempfile.TemporaryFile() as errors:
+            process = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=errors)
+            broken = None
+            try:
+                with tarfile.open(fileobj=process.stdin, mode="w|", dereference=True) as archive:
+                    for r in rel:
+                        archive.add(self.workdir / r, arcname=Path(r).as_posix())
+            except BrokenPipeError as error:  # docker gave up (no such image, volume); its message says why
+                broken = error
+            finally:
+                try:
+                    process.stdin.close()
+                except BrokenPipeError:
+                    pass
+                code = process.wait()
+            if code:
+                errors.seek(0)
+                raise subprocess.CalledProcessError(code, command, stderr=errors.read()[-2000:].decode(errors="replace"))
+            if broken:
+                raise broken
 
     def pull(self, *rel: str):
         command = self._container("tar", "-cf", "-", "-C", WORK, *[Path(r).as_posix() for r in rel])
@@ -88,6 +99,16 @@ class DockerRunner:
             code = process.wait()
         if code:
             raise subprocess.CalledProcessError(code, command)
+
+    def sizes(self, rel: str) -> dict[str, int]:
+        """{file name: bytes} of the files directly in a job folder (none when it is not there)."""
+        script = 'cd "$1" 2>/dev/null || exit 0; for f in *; do [ -f "$f" ] && echo "$(wc -c < "$f" | tr -d " ") $f"; done; true'
+        done = subprocess.run(self._container("sh", "-c", script, "sizes", rel), stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, check=True)
+        return {name: int(size) for size, name in (line.split(" ", 1) for line in done.stdout.splitlines())}
+
+    def remove(self, *rel: str):
+        run_logged(self._container("rm", "-f", "--", *rel))
 
     def reset(self):
         """An empty job: a rerun must not see an earlier database or model."""

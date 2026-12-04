@@ -2,13 +2,17 @@
 on them."""
 
 import json
+import os
+import re
+import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import open3d as o3d
 import pytest
 
-from scanpipe import cli, docker_runner, stages, surface
+from scanpipe import bench, cli, docker_runner, stages, surface
 from scanpipe.docker_runner import DockerRunner
 from scanpipe.runner import LocalRunner
 
@@ -25,6 +29,8 @@ if args[0] == "volume":
     folder = store / args[-1]
     if args[1] == "create":
         folder.mkdir()
+    elif os.environ.get("STAND_IN_RM_FAILS"):
+        sys.exit(1)
     else:
         shutil.rmtree(folder, ignore_errors=True)
     sys.exit(0)
@@ -34,6 +40,9 @@ program, rest = args[entry + 1], args[entry + 3:]
 if program == "bash":
     print("PEAKS 1234 2147483648")
     sys.exit(int(os.environ.get("STAND_IN_RC", "0")))
+if program == "tar" and os.environ.get("STAND_IN_TAR_FAILS"):
+    print("docker: Error response from daemon: no such volume", file=sys.stderr)
+    sys.exit(125)
 rest = [str(store / volume) if a == "/work" else a for a in rest]
 sys.exit(subprocess.run([program, *rest], cwd=store / volume).returncode)
 '''
@@ -99,11 +108,13 @@ def test_colmap_runs_offline_with_the_gpu_and_records_the_peaks(client, tmp_path
 def test_a_failing_colmap_or_a_missing_result_raises(client, tmp_path, monkeypatch):
     runner = DockerRunner(job(tmp_path), "job", "image:tag")
     runner.reset()
-    with pytest.raises(Exception):
+    with pytest.raises(subprocess.CalledProcessError) as missing:
         runner.pull("nothing-there")
+    assert missing.value.returncode != 0
     monkeypatch.setenv("STAND_IN_RC", "3")
-    with pytest.raises(Exception):
+    with pytest.raises(subprocess.CalledProcessError) as failed:
         runner.colmap("global_mapper")
+    assert failed.value.returncode == 3
 
 
 def test_no_reachable_engine_is_said_plainly(monkeypatch):
@@ -168,3 +179,100 @@ def test_the_surface_stage_meshes_in_the_image_when_one_is_given(client, tmp_pat
     assert type(used[0]) is (DockerRunner if image else LocalRunner) and used[0].workdir == tmp_path / "out" / "surface"
     log = client / "calls.jsonl"
     assert sum(c[:2] == ["volume", "rm"] for c in (calls(client) if log.exists() else [])) == removed
+
+
+def test_a_push_keeps_the_message_and_exit_code_of_a_refusing_docker(client, tmp_path, monkeypatch):
+    work = job(tmp_path)
+    (tmp_path / "keyframes" / "big.jpg").write_bytes(os.urandom(8 * 2 ** 20))  # more than the pipe holds
+    monkeypatch.setenv("STAND_IN_TAR_FAILS", "1")
+    with pytest.raises(subprocess.CalledProcessError) as refused:
+        DockerRunner(work, "job", "image:tag").push("images")
+    assert refused.value.returncode == 125 and "no such volume" in refused.value.stderr
+
+
+def test_the_volume_is_named_after_the_real_path_of_the_output(client, tmp_path):
+    package = type("P", (), {"scan_id": "ABCDEF12-0000"})()
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real", target_is_directory=True)
+    by_link = stages.Context(package=package, out=tmp_path / "link", colmap_image="image:tag")
+    by_path = stages.Context(package=package, out=tmp_path / "real", colmap_image="image:tag")
+    assert by_link.mesher("sfm").volume == by_path.mesher("sfm").volume
+
+
+def test_docker_runs_are_recorded_as_their_own_kind_of_host(tmp_path):
+    package = type("P", (), {"scan_id": "ABCDEF12-0000"})()
+    docker = stages.Context(package=package, out=tmp_path, colmap_image="image:tag")
+    pc = stages.Context(package=package, out=tmp_path, gpu_pc=True)
+    assert [docker.host_of(n) for n in ("sfm", "dense", "surface", "poses")][:3] == ["docker"] * 3
+    assert docker.host_of("poses") not in ("docker", "gpu-pc") and pc.host_of("sfm") == "gpu-pc"
+    row = bench.record(tmp_path, "it", "sfm", 1.0, "docker", {}, {})
+    assert row["ran_on"].startswith("Docker image on ") and row["ran_on"] != bench.local_label()
+    assert bench.record(tmp_path, "it", "sfm", 1.0, "gpu-pc", {}, {})["ran_on"] == bench.PC_LABEL
+    assert bench.record(tmp_path, "it", "poses", 1.0, "here", {}, {})["ran_on"] == bench.local_label()
+
+
+@pytest.mark.parametrize("name,module", [("sfm", "sfm"), ("dense", "dense"), ("surface", "surface")])
+@pytest.mark.parametrize("keep,removed", [(False, 1), (True, 0)])
+def test_the_volume_goes_even_when_the_stage_fails(client, tmp_path, monkeypatch, name, module, keep, removed):
+    def boom(*args, **kwargs):
+        raise RuntimeError("stage failed")
+
+    monkeypatch.setattr(getattr(stages, module), "run", boom)
+    package = type("P", (), {"scan_id": "ABCDEF12-0000"})()
+    ctx = stages.Context(package=package, out=tmp_path / "out", colmap_image="image:tag", keep_remote=keep)
+    with pytest.raises(RuntimeError, match="stage failed"):
+        stages.STAGES[name](ctx)
+    assert sum(c[:2] == ["volume", "rm"] for c in calls(client)) == removed
+
+
+def test_a_volume_that_will_not_go_does_not_hide_the_stage_error(client, tmp_path, monkeypatch, capsys):
+    def boom(*args, **kwargs):
+        raise RuntimeError("stage failed")
+
+    monkeypatch.setattr(stages.sfm, "run", boom)
+    monkeypatch.setenv("STAND_IN_RM_FAILS", "1")
+    package = type("P", (), {"scan_id": "ABCDEF12-0000"})()
+    ctx = stages.Context(package=package, out=tmp_path / "out", colmap_image="image:tag")
+    with pytest.raises(RuntimeError, match="stage failed"):
+        stages.STAGES["sfm"](ctx)
+    assert "could not remove the job's data" in capsys.readouterr().err
+
+
+def run_sampled(tmp_path, colmap_rc, *args):
+    """The sampling script under real bash, with a colmap and an nvidia-smi that are scripts of their own."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "colmap").write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > "{tmp_path}/args"\nsleep 0.5\nexit {colmap_rc}\n')
+    (tools / "nvidia-smi").write_text("#!/bin/bash\necho 500\necho 900\n")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    Path("/tmp/vram").unlink(missing_ok=True)  # the script's own file; a run in a container starts without it
+    with open(tmp_path / "stdout", "w") as stdout:  # a file: the sampler's last sleep must not hold a pipe open
+        code = subprocess.run(["bash", "-c", docker_runner.SAMPLED, "colmap", *args], stdout=stdout,
+                              env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"}).returncode
+    return code, (tmp_path / "stdout").read_text(), (tmp_path / "args").read_text().splitlines()
+
+
+def test_the_sampling_script_passes_arguments_whole_and_reports_the_peaks(tmp_path):
+    awkward = ["--database_path", "a b.db", "it's \"quoted\" $HOME `x`", "*"]
+    code, out, seen = run_sampled(tmp_path, 0, *awkward)
+    assert code == 0 and seen == awkward
+    assert re.fullmatch(r"PEAKS 500 \d+\n", out)  # the first GPU's memory
+
+
+def test_the_sampling_script_exits_with_colmaps_code_and_still_reports(tmp_path):
+    code, out, _ = run_sampled(tmp_path, 7, "global_mapper")
+    assert code == 7 and out.startswith("PEAKS 500 ")
+
+
+def test_a_job_lists_the_sizes_of_its_files_and_removes_some(client, tmp_path):
+    runner = DockerRunner(job(tmp_path), "job", "image:tag")
+    runner.reset()
+    maps = client / "scanpipe-job" / "mvs"
+    maps.mkdir()
+    (maps / "a.bin").write_bytes(b"x" * 120)
+    (maps / "b.bin").write_bytes(b"")
+    (maps / "inner").mkdir()
+    assert runner.sizes("mvs") == {"a.bin": 120, "b.bin": 0} and runner.sizes("nowhere") == {}
+    runner.remove("mvs/a.bin", "mvs/b.bin", "mvs/never-there.bin")
+    assert runner.sizes("mvs") == {}

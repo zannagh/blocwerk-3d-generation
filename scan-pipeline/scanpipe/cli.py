@@ -39,6 +39,9 @@ def parse(argv=None):
                    help="web mesh: take floor and mats out in front of a low kickboard (off by default; check the result:"
                         " it can also take a volume level with the mat or sloping into it, and level ledges over 45 cm deep)")
     p.add_argument("--keep-remote", action="store_true", help="keep the job's data on the PC or in its Docker volume")
+    p.add_argument("--resume-dense", action="store_true", help="dense: keep the job's depth maps of a cut-off run and"
+                   " redo only the empty or truncated ones (the run before must have kept its data: --keep-remote;"
+                   " give it again to keep resuming)")
     args = p.parse_args(argv)
     if args.gpu_pc and args.colmap_image:
         p.error("--gpu-pc and --colmap-image are two places to run COLMAP: give one")
@@ -65,7 +68,7 @@ def main(argv=None):
     ctx = stages.Context(package=package, out=out, gpu_pc=args.gpu_pc, wall_model=args.wall_model,
                          ground_truth=args.ground_truth, keep_remote=args.keep_remote, remove_floor=args.remove_floor, photos=args.photos,
                          reference=args.reference, place_by_markers=args.place_by_markers,
-                         colmap_image=args.colmap_image)
+                         colmap_image=args.colmap_image, resume_dense=args.resume_dense)
     todo = [args.only] if args.only else ORDER[ORDER.index(args.start):] if args.start else ORDER
     forced = bool(args.start or args.only)
     iteration = bench.iteration_id()
@@ -84,7 +87,7 @@ def main(argv=None):
         ctx.remote_peaks = None
         stats = fn(ctx)
         seconds = round(time.time() - start, 1)
-        row = bench.record(out, iteration, name, seconds, ctx.host_of(name) == "gpu-pc", stats, ctx.remote_peaks)
+        row = bench.record(out, iteration, name, seconds, ctx.host_of(name), stats, ctx.remote_peaks)
         with open(marker, "w", encoding="utf-8") as handle:
             json.dump({"stage": name, "seconds": seconds, "host": ctx.host_of(name), "iteration": iteration,
                        "inputs": fn.inputs(ctx), "benchmark": row, "stats": stats}, handle, indent=1)
