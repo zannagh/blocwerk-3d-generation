@@ -43,3 +43,8 @@ def test_web_mesh_positions_are_in_model_metres_on_a_scaled_placement(size):
     model_points = main.point(np.array([1.0, 3.5]), np.array([2.0, 0.5])) + 0.03 * main.n
     pos = webmesh.to_frame(model_points @ M[:3, :3].T + M[:3, 3], placed, size)
     assert np.allclose(pos, [[1.0, 2.0, 0.03], [3.5, 0.5, 0.03]], atol=1e-5)
+
+
+def test_a_mirrored_placement_gives_no_panel_pose():
+    with pytest.raises(RuntimeError, match="mirrors"):
+        panels.pose_entry(0, 0, np.eye(3), np.zeros(3), 1000.0, np.diag([-1.0, 1, 1, 1]))

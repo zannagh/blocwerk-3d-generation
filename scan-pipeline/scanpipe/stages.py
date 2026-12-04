@@ -1,5 +1,6 @@
 """The pipeline stages as functions of a shared context (see cli.py for the order)."""
 
+import json
 import socket
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,15 +42,30 @@ class Context:
     def host_of(self, name: str) -> str:
         return "gpu-pc" if self.gpu_pc and name in ("sfm", "dense") else socket.gethostname()
 
+    def placed(self) -> tuple[Path, Path] | None:
+        """(placed model, placement) when `place` made them with this run's options; a placement from other options
+        (an earlier run, then --from or --only past `place`) stops the run instead of being used or dropped."""
+        wanted = placing.inputs(self.out, self.reference, self.wall_model, self.place_by_markers)
+        on_disk = (self.out / "place" / "placement.json").exists()
+        if wanted is None and not on_disk:
+            return None
+        marker = self.out / ".done" / "place.json"
+        made_with = json.loads(marker.read_text(encoding="utf-8")).get("inputs") if marker.exists() else None
+        found = placing.placed(self.out, self.reference)
+        if wanted is None or not on_disk or made_with != wanted or found is None:
+            raise SystemExit("[place] the placement on disk does not belong to this run's options: run again from "
+                             "`place` (--from place), or give the options it was made with")
+        return found
+
     def facet_model(self) -> Path:
         """The wall model that defines the facets: the one `place` placed, else the given one, else the one found in
         this scan."""
-        placed = placing.placed(self.out, self.reference)
+        placed = self.placed()
         return placed[0] if placed else self.wall_model or self.out / "facets" / "model.json"
 
     def placement(self) -> Path | None:
         """The exact placement of facet_model() when there is one; None: ortho fits the given model to the mesh."""
-        placed = placing.placed(self.out, self.reference)
+        placed = self.placed()
         return placed[1] if placed else None if self.wall_model else self.out / "facets" / "placement.json"
 
     def gt_model(self) -> Path | None:
@@ -64,7 +80,7 @@ def photo_inputs(ctx: Context):
 def model_input(ctx: Context):
     """Which facets are used and where they stand (None: --wall-model fitted to the mesh); a change reruns the stages
     that use them."""
-    placed = placing.placed(ctx.out, ctx.reference)
+    placed = ctx.placed()
     if placed:
         return {"placed": placing.digest(*placed)}
     return None if ctx.wall_model else "facets found in the scan"
