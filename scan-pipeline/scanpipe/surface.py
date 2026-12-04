@@ -9,7 +9,6 @@ Writes surface/lidar.ply, surface/mesh.ply and surface/mesh.glb.
 """
 
 import json
-import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -18,6 +17,7 @@ import trimesh
 
 from .geometry import FLIP
 from .package import ScanPackage
+from .runner import LocalRunner
 
 END_WALL_REACH = 0.45  # m further along the wall's long axis: end walls have few MVS points
 
@@ -111,7 +111,7 @@ def face_cameras(mesh: o3d.geometry.TriangleMesh, centres: np.ndarray) -> float:
     return round(share, 3)
 
 
-def combine(mvs: o3d.geometry.PointCloud, fill: o3d.geometry.PointCloud, work: Path, depth=11, trim=0.03):
+def combine(mvs: o3d.geometry.PointCloud, fill: o3d.geometry.PointCloud, mesher, depth=11, trim=0.03):
     """Screened Poisson (COLMAP's poisson_mesher, a separate process) over MVS + LiDAR fill points,
     then trimmed to within `trim` of the input points (3 cm: Poisson closes small gaps on plain volume
     faces; a hole there lets the orthophoto ray fall through to the wall behind)."""
@@ -122,11 +122,13 @@ def combine(mvs: o3d.geometry.PointCloud, fill: o3d.geometry.PointCloud, work: P
     pcd.normalize_normals()
     if not pcd.has_colors():
         pcd.paint_uniform_color([0.6, 0.6, 0.6])
-    src, dst = work / "poisson-input.ply", work / "poisson-raw.ply"
+    src, dst = mesher.workdir / "poisson-input.ply", mesher.workdir / "poisson-raw.ply"
     o3d.io.write_point_cloud(str(src), pcd)
-    subprocess.run(["colmap", "poisson_mesher", "--input_path", str(src), "--output_path", str(dst),
-                    "--PoissonMeshing.depth", str(depth), "--PoissonMeshing.trim", "7"],
-                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    mesher.reset()
+    mesher.push(src.name)
+    mesher.colmap("poisson_mesher", "--input_path", src.name, "--output_path", dst.name,
+                  "--PoissonMeshing.depth", str(depth), "--PoissonMeshing.trim", "7", log="poisson.log")
+    mesher.pull(dst.name)
     mesh = o3d.io.read_triangle_mesh(str(dst))
     verts = o3d.geometry.PointCloud(mesh.vertices)
     far = np.asarray(verts.compute_point_cloud_distance(pcd)) > trim
@@ -165,7 +167,8 @@ def write_glb(mesh: o3d.geometry.TriangleMesh, path: Path):
     tm.export(path)
 
 
-def run(package: ScanPackage, out: Path, depth_step: int = 1) -> dict:
+def run(package: ScanPackage, out: Path, depth_step: int = 1, mesher=None) -> dict:
+    """`mesher` runs COLMAP's poisson_mesher in <out>/surface (a runner; None: the local COLMAP)."""
     d = out / "surface"
     d.mkdir(exist_ok=True)
     c2w = load_poses(out / "poses.json")
@@ -185,7 +188,7 @@ def run(package: ScanPackage, out: Path, depth_step: int = 1) -> dict:
         fill = crop_to_mvs(mvs, fill, reach=END_WALL_REACH)
         extent = float(np.ptp(np.asarray((mvs + fill).points), axis=0).max())
         cell_mm = round(extent / 2 ** 11 * 1000, 2)
-        mesh = combine(mvs, fill, d)
+        mesh = combine(mvs, fill, mesher or LocalRunner(d))
     else:
         mesh = lidar
     facing = face_cameras(mesh, centres)
