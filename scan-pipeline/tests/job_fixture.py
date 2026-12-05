@@ -5,6 +5,8 @@ import json
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from scanpipe.placing import stage as placing
+
 SCAN = "6f1e0000-0000-4000-8000-000000000001"
 JOB = "1b0c0000-0000-4000-8000-000000000002"
 MODEL = b'{"segments": []}'
@@ -58,20 +60,28 @@ OUTPUT = {
     "place/marker-detections.pkl": "pickle",
     "web/mesh.gltf.json": "{}",
     "web/mesh-texture.jpg": "texture",
-    "viewer/viewer.json": "{}",
+    "viewer/viewer.json": json.dumps({"photos": [{"name": "p01", "levels": {"1": ["0_0"]}}],
+                                      "mesh": {"texture": "mesh/texture.jpg", "chunks": [{"file": "mesh/0.bwm"}]}}),
     "viewer/tiles/p01/x1/0_0.webp": "tile",
+    "viewer/tiles/old/x1/0_0.webp": "an earlier run's tile",
+    "viewer/mesh/texture.jpg": "texture",
     "viewer/mesh/0.bwm": "piece",
+    "viewer/mesh/7.bwm": "an earlier run's piece",
     "cloud/point-cloud.ply": "ply",
     "renders/overview.jpg": "render",
     "dense/fused.ply": "fused",
 }
 
 
-def output(out: Path, skip: tuple = ()) -> Path:
+def output(out: Path, skip: tuple = (), model: Path | None = None) -> Path:
+    """A whole pipeline output; with `model` also the place marker that says it was placed on that model."""
     for name, content in OUTPUT.items():
         if name not in skip:
             (out / name).parent.mkdir(parents=True, exist_ok=True)
             (out / name).write_text(content, encoding="utf-8")
+    if model is not None:
+        (out / ".done").mkdir(exist_ok=True)
+        (out / ".done" / "place.json").write_text(json.dumps({"inputs": {"model": placing.digest(model)}}))
     return out
 
 

@@ -8,6 +8,7 @@ with the reason and whether another try may help.
 """
 
 import hashlib
+import signal
 import subprocess
 import sys
 import time
@@ -17,11 +18,21 @@ from pathlib import Path
 from .. import cli, stages
 from ..docker_runner import check_image
 from ..package import ScanPackage
-from . import format as fmt, result, version
+from . import adopt, format as fmt, result, version
 
 SKIPPED = ("eval-poses", "eval-surface", "facets", "panels")
 STAGES = [name for name in cli.ORDER if name not in SKIPPED]
 REMOTE = ("sfm", "dense", "surface")  # the stages with a Docker volume
+SCENE = ("sfm", "poses")  # a failure here is the scan's (too few camera positions), unless a tool or machine broke
+MACHINE = (subprocess.CalledProcessError, OSError, MemoryError)
+
+
+class Interrupted(Exception):
+    """SIGTERM: the runner or the machine is stopping; the job goes on next time."""
+
+
+def interrupt(signum, frame):
+    raise Interrupted(f"stopped by signal {signum}")
 
 
 class Refused(RuntimeError):
@@ -41,7 +52,10 @@ def context(job: fmt.Job, bundle: Path, scan: Path, out: Path, colmap_image: str
     model = bundle / job.model_file
     if not model.is_file() or sha256(model) != job.model_sha256:
         raise Refused(f"the bundle's {job.model_file} is not the job's model (hash differs)")
-    package = ScanPackage.open(scan)
+    try:
+        package = ScanPackage.open(scan)
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
+        raise Refused(f"the scan's manifest cannot be read: {error}") from error
     if not fmt.same_id(package.scan_id, job.scan_id):
         raise Refused(f"the scan's files are of scan {package.scan_id}, the job's is {job.scan_id}")
     missing = [p.file for p in job.photos if not (scan / p.file).is_file()]
@@ -74,11 +88,14 @@ def reason_of(error: BaseException, out: Path, stage: str | None) -> str:
     return (f"{stage}: {text}" if stage else text)[:1000]
 
 
-def retryable(error: BaseException) -> bool:
-    if isinstance(error, (Refused, fmt.JobError, result.ResultError)):  # the same inputs would fail the same way
+def retryable(error: BaseException, stage: str | None) -> bool:
+    """False when the same inputs would fail the same way; a missing Docker image or engine is the runner's to fix."""
+    if isinstance(error, (Refused, fmt.JobError, result.ResultError)):
         return False
     message = str(error)
-    return not (message.startswith("[place] refused") or "is not on this machine" in message)
+    if message.startswith("[colmap]") or isinstance(error, MACHINE) or isinstance(error, Interrupted):
+        return True
+    return not (message.startswith("[place] refused") or stage in SCENE)
 
 
 def execute(job: fmt.Job, bundle: Path, scan: Path, work: Path, colmap_image: str, progress) -> dict:
@@ -95,7 +112,7 @@ def execute(job: fmt.Job, bundle: Path, scan: Path, work: Path, colmap_image: st
 
     cli.run_stages(ctx, STAGES, on_start=started)
     progress("pack")
-    doc = result.build(out, job, version.describe(), work / fmt.RESULT_ZIP)
+    doc = result.build(out, job, ctx.wall_model, version.describe(), work / fmt.RESULT_ZIP)
     release_volumes(ctx)
     return doc
 
@@ -108,8 +125,9 @@ def run(bundle: Path, scan: Path, work: Path, colmap_image: str) -> bool:
     def progress(name):
         current["stage"] = name
         index = STAGES.index(name) + 1 if name in STAGES else len(STAGES)
-        status(work, "running", stage=name, index=index, count=len(STAGES))
+        status(work, "running", stage=name, index=index, count=len(STAGES), adopted=adopt.adopted(work / "out"))
 
+    previous = signal.signal(signal.SIGTERM, interrupt)
     try:
         job = fmt.read_job(bundle / fmt.JOB_FILE)
         status(work, "running", stage="start", index=0, count=len(STAGES), jobId=job.job_id)
@@ -117,8 +135,10 @@ def run(bundle: Path, scan: Path, work: Path, colmap_image: str) -> bool:
     except (Exception, SystemExit) as error:  # every way a stage stops: the runner needs the reason
         traceback.print_exc()
         status(work, "failed", stage=current["stage"], reason=reason_of(error, work / "out", current["stage"]),
-               retryable=retryable(error))
+               retryable=retryable(error, current["stage"]), adopted=adopt.adopted(work / "out"))
         return False
+    finally:
+        signal.signal(signal.SIGTERM, previous)
     status(work, "succeeded", result=fmt.RESULT_ZIP, files=len(doc["files"]),
-           bytes=(work / fmt.RESULT_ZIP).stat().st_size)
+           bytes=(work / fmt.RESULT_ZIP).stat().st_size, adopted=adopt.adopted(work / "out"))
     return True

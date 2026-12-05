@@ -176,3 +176,12 @@ def test_a_job_gives_each_photo_its_panel():
                                                                                                       (1, 0)]
     with pytest.raises(RuntimeError, match="no panel given"):
         viewer.panels_of(["a", "b"], [], right, {"a": (0, 0)})
+
+
+def test_tiles_of_photos_no_longer_given_go(tmp_path):
+    for name in ("a/x1/0_0.webp", "old/x1/0_0.webp"):
+        (tmp_path / "tiles" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "tiles" / name).write_bytes(b"x")
+    viewer.drop_stale_tiles(tmp_path / "tiles", ["a"])
+    assert sorted(p.name for p in (tmp_path / "tiles").iterdir()) == ["a"]
+    viewer.drop_stale_tiles(tmp_path / "none", ["a"])

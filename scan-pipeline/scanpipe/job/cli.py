@@ -1,7 +1,7 @@
 """scan-job: the pipeline as one job of the Blocwerk server.
 
   scan-job run   --bundle <dir> --scan <dir> --work <dir> --colmap-image <image>
-  scan-job adopt --bundle <dir> --work <dir> --from <earlier out dir> --stages keyframes sfm poses dense surface
+  scan-job adopt --bundle <dir> --work <dir> --from <earlier out dir> --stages keyframes sfm poses dense surface [--trust]
   scan-job pack  --bundle <dir> --work <dir>
 
 `--bundle` is the unpacked job bundle (job.json, model.json), `--scan` the scan's files as uploaded (manifest.json
@@ -31,6 +31,8 @@ def parse(argv):
     go.add_argument("--colmap-image", required=True, help="COLMAP's CUDA Docker image (must be on this machine)")
     take.add_argument("--from", dest="source", type=Path, required=True)
     take.add_argument("--stages", nargs="+", required=True, choices=list(adopt.ADOPTABLE))
+    take.add_argument("--trust", action="store_true", help="take stages the earlier run did not mark finished (a run "
+                      "made by hand, checked); their files must still be there and not empty")
     return p.parse_args(argv)
 
 
@@ -43,10 +45,10 @@ def main(argv=None) -> int:
     try:
         job = fmt.read_job(bundle / fmt.JOB_FILE)
         if args.command == "adopt":
-            brought = adopt.adopt(args.source.expanduser(), work / "out", args.stages, job.scan_id)
+            brought = adopt.adopt(args.source.expanduser(), work / "out", args.stages, job.scan_id, args.trust)
             print(f"[adopt] {len(brought)} item(s): {', '.join(brought)}")
             return 0
-        doc = result.build(work / "out", job, version.describe(), work / fmt.RESULT_ZIP)
+        doc = result.build(work / "out", job, bundle / job.model_file, version.describe(), work / fmt.RESULT_ZIP)
         print(f"[pack] {work / fmt.RESULT_ZIP}: {len(doc['files'])} files")
         return 0
     except (fmt.JobError, adopt.AdoptError, result.ResultError, OSError) as error:

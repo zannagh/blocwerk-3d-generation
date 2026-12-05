@@ -8,6 +8,7 @@ Runs the stages in order. Each stage writes <out>/<stage>/ and, when it finished
 
 import argparse
 import json
+import os
 import time
 from pathlib import Path
 
@@ -95,9 +96,11 @@ def run_stages(ctx, todo, forced=False, on_start=None):
         stats = fn(ctx)
         seconds = round(time.time() - start, 1)
         row = bench.record(ctx.out, iteration, name, seconds, ctx.host_of(name), stats, ctx.remote_peaks)
-        with open(marker, "w", encoding="utf-8") as handle:
+        partial = marker.with_name(marker.name + ".part")  # a marker is whole or not there
+        with open(partial, "w", encoding="utf-8") as handle:
             json.dump({"stage": name, "seconds": seconds, "host": ctx.host_of(name), "iteration": iteration,
                        "inputs": fn.inputs(ctx), "benchmark": row, "stats": stats}, handle, indent=1)
+        os.replace(partial, marker)
         print(f"[{name}] finished in {seconds:.0f} s: {json.dumps(stats)[:400]}", flush=True)
 
 if __name__ == "__main__":

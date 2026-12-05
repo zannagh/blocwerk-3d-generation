@@ -9,22 +9,32 @@ from job_fixture import bundle, output, server_check
 from scanpipe.job import format as fmt, result
 
 
-def build(tmp_path, **changes):
-    job = fmt.read_job(bundle(tmp_path, **changes) / "job.json")
-    return job, tmp_path / "result.zip"
+class Case:
+    def __init__(self, tmp_path, skip=(), **changes):
+        folder = bundle(tmp_path, **changes)
+        self.job = fmt.read_job(folder / "job.json")
+        self.model = folder / "model.json"
+        self.out = output(tmp_path / "out", skip=skip, model=self.model)
+        self.dest = tmp_path / "result.zip"
+
+    def build(self):
+        return result.build(self.out, self.job, self.model, "scan-process 0.1.0 (abc1234)", self.dest)
+
+
+def names(doc):
+    return [f["name"] for f in doc["files"]]
 
 
 def test_zip_passes_the_servers_check(tmp_path):
-    job, dest = build(tmp_path)
-    out = output(tmp_path / "out")
-    doc = result.build(out, job, "scan-process 0.1.0 (abc1234)", dest)
-    assert server_check(dest) == doc
-    names = [f["name"] for f in doc["files"]]
-    assert names == sorted([
+    case = Case(tmp_path)
+    doc = case.build()
+    assert server_check(case.dest) == doc
+    assert names(doc) == sorted([
         "poses.json", "ortho/facets-world.json", "ortho/facet-3.jpg", "photos/photos.json", "photos/p01.jpg",
         "photos/p02.jpg", "place/model.json", "place/placement.json", "web/mesh.gltf.json", "web/mesh-texture.jpg",
-        "viewer/viewer.json", "viewer/tiles/p01/x1/0_0.webp", "viewer/mesh/0.bwm", "cloud/point-cloud.ply"])
-    with zipfile.ZipFile(dest) as archive:
+        "viewer/viewer.json", "viewer/tiles/p01/x1/0_0.webp", "viewer/mesh/texture.jpg", "viewer/mesh/0.bwm",
+        "cloud/point-cloud.ply"])
+    with zipfile.ZipFile(case.dest) as archive:
         assert archive.namelist()[0] == "result.json"
         kinds = {i.filename: i.compress_type for i in archive.infolist()}
     assert kinds["ortho/facet-3.jpg"] == zipfile.ZIP_STORED and kinds["poses.json"] == zipfile.ZIP_DEFLATED
@@ -32,18 +42,20 @@ def test_zip_passes_the_servers_check(tmp_path):
 
 
 def test_only_the_jobs_photos_go(tmp_path):
-    job, dest = build(tmp_path, photos=[{"file": "photos/p02.jpg", "name": "p02", "col": 0, "row": 0}])
-    doc = result.build(output(tmp_path / "out"), job, "v", dest)
-    assert [f["name"] for f in doc["files"] if f["name"].startswith("photos/")] == ["photos/p02.jpg",
-                                                                                   "photos/photos.json"]
+    case = Case(tmp_path, photos=[{"file": "photos/p02.jpg", "name": "p02", "col": 0, "row": 0}])
+    assert [n for n in names(case.build()) if n.startswith("photos/")] == ["photos/p02.jpg", "photos/photos.json"]
 
 
-def test_links_are_left_out(tmp_path):
-    job, dest = build(tmp_path)
-    out = output(tmp_path / "out")
-    (out / "viewer" / "tiles" / "link.webp").symlink_to(tmp_path / "bundle" / "job.json")
-    doc = result.build(out, job, "v", dest)
-    assert "viewer/tiles/link.webp" not in [f["name"] for f in doc["files"]]
+def test_viewer_files_are_those_viewer_json_names(tmp_path):
+    case = Case(tmp_path)
+    (case.out / "viewer" / "tiles" / "p01" / "x1" / "link.webp").symlink_to(case.model)
+    doc = json.loads((case.out / "viewer" / "viewer.json").read_text())
+    doc["mesh"]["chunks"].append({"file": "../../poses.json"})
+    doc["photos"][0]["levels"]["1"].append("link")
+    (case.out / "viewer" / "viewer.json").write_text(json.dumps(doc))
+    viewer = [n for n in names(case.build()) if n.startswith("viewer/")]
+    assert viewer == ["viewer/mesh/0.bwm", "viewer/mesh/texture.jpg", "viewer/tiles/p01/x1/0_0.webp",
+                      "viewer/viewer.json"]
 
 
 @pytest.mark.parametrize("skip, words", [
@@ -53,29 +65,55 @@ def test_links_are_left_out(tmp_path):
     (("poses.json",), "poses.json"),
 ])
 def test_refuses_an_output_without_what_the_import_needs(tmp_path, skip, words):
-    job, dest = build(tmp_path)
+    case = Case(tmp_path, skip=skip)
     with pytest.raises(result.ResultError, match=words):
-        result.build(output(tmp_path / "out", skip=skip), job, "v", dest)
-    assert not dest.exists()
+        case.build()
+    assert not case.dest.exists()
 
 
 def test_without_photos_no_viewer_is_needed(tmp_path):
-    job, dest = build(tmp_path, photos=[])
-    out = output(tmp_path / "out", skip=("viewer/viewer.json", "photos/photos.json"))
-    doc = result.build(out, job, "v", dest)
-    assert "photos/p01.jpg" not in [f["name"] for f in doc["files"]]
+    case = Case(tmp_path, skip=("viewer/viewer.json", "photos/photos.json"), photos=[])
+    assert "photos/p01.jpg" not in names(case.build())
 
 
 def test_refuses_poses_of_another_scan(tmp_path):
-    job, dest = build(tmp_path)
-    out = output(tmp_path / "out")
-    (out / "poses.json").write_text(json.dumps({"scanId": "other"}), encoding="utf-8")
+    case = Case(tmp_path)
+    (case.out / "poses.json").write_text(json.dumps({"scanId": "other"}), encoding="utf-8")
     with pytest.raises(result.ResultError, match="of scan other"):
-        result.build(out, job, "v", dest)
+        case.build()
 
 
 def test_scan_ids_match_whatever_their_case(tmp_path):
-    job, dest = build(tmp_path)
-    out = output(tmp_path / "out")
-    (out / "poses.json").write_text(json.dumps({"scanId": job.scan_id.upper()}), encoding="utf-8")
-    assert result.build(out, job, "v", dest)["scanId"] == job.scan_id
+    case = Case(tmp_path)
+    (case.out / "poses.json").write_text(json.dumps({"scanId": case.job.scan_id.upper()}), encoding="utf-8")
+    assert case.build()["scanId"] == case.job.scan_id
+
+
+def test_refuses_an_output_placed_on_another_model(tmp_path):
+    case = Case(tmp_path)
+    (case.out / ".done" / "place.json").write_text(json.dumps({"inputs": {"model": "0123456789abcdef"}}))
+    with pytest.raises(result.ResultError, match="not placed on the job's model"):
+        case.build()
+    (case.out / ".done" / "place.json").unlink()
+    with pytest.raises(result.ResultError, match="not placed on the job's model"):
+        case.build()
+
+
+def test_refuses_a_bundle_model_that_is_not_the_jobs(tmp_path):
+    case = Case(tmp_path)
+    case.model.write_text('{"segments": [1]}')
+    with pytest.raises(result.ResultError, match="not the job's model"):
+        case.build()
+
+
+@pytest.mark.parametrize("limit, value, words", [
+    ("MAX_ENTRIES", 10, "at most 10"),
+    ("MAX_UNPACKED", 100, "unpacks"),
+    ("MAX_ZIP", 1000, "the server takes"),
+])
+def test_keeps_to_the_servers_limits(tmp_path, monkeypatch, limit, value, words):
+    case = Case(tmp_path)
+    monkeypatch.setattr(fmt, limit, value)
+    with pytest.raises(result.ResultError, match=words):
+        case.build()
+    assert not case.dest.exists() and not (tmp_path / "result.zip.part").exists()

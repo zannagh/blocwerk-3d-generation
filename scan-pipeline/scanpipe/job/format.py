@@ -29,9 +29,13 @@ RESULT_FILES = (
     ("place", "placement.json"),
     ("web", "mesh.gltf.json"),
     ("web", "mesh-texture.jpg"),
-    ("viewer", "**/*"),
     ("cloud", "point-cloud.ply"),
 )
+# viewer/: viewer.json and the files it names (result.viewer_files)
+# The server's limits for a result zip.
+MAX_ZIP = 2 << 30
+MAX_UNPACKED = 6 << 30
+MAX_ENTRIES = 20000
 # ortho/facet-<id>-flat.jpg is the review's "before" picture, not an orthophoto
 RESULT_SKIP = ("-flat.jpg",)
 # Without these the result is no result: the run failed even if every stage said it finished.

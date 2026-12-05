@@ -98,7 +98,7 @@ The pipeline as one scan job of the Blocwerk server (the server's side: blocwerk
 
 ```sh
 scan-job run   --bundle <job bundle dir> --scan <scan dir> --work <job dir> --colmap-image colmap/colmap:20261109.9263
-scan-job adopt --bundle <job bundle dir> --work <job dir> --from <earlier out dir> --stages keyframes sfm poses dense surface
+scan-job adopt --bundle <job bundle dir> --work <job dir> --from <earlier out dir> --stages keyframes sfm poses dense surface [--trust]
 scan-job pack  --bundle <job bundle dir> --work <job dir>
 ```
 
@@ -111,14 +111,21 @@ scan-job pack  --bundle <job bundle dir> --work <job dir>
 - A stopped job goes on at its first unfinished stage. COLMAP's Docker volumes are kept until the job succeeds, and
   `dense` redoes only missing or broken depth maps (unless `sfm` ran again in this try).
 - `<work>/status.json` says what the run does: `running` with `stage`, `index`, `count`; then `succeeded` (with the
-  zip's file count and size) or `failed` with `reason` and `retryable` (false for a refused placement, a model or scan
-  that is not the job's, a missing image or output file: another try would fail the same way).
+  zip's file count and size) or `failed` with `reason` and `retryable`, and the stages taken from an earlier run
+  (`adopted`). Not retryable: a refused placement, an `sfm` or `poses` failure that is not a broken tool or machine (too
+  few camera positions), a manifest, model or scan that is not the job's, an output not placed on the job's model or
+  over the server's limits. Retryable: everything else, a missing Docker engine or image (the runner's to fix) and a
+  stop by SIGTERM included.
 - `<work>/result.zip`: `result.json` (`blocwerk-scan-result/1`: ids, model, `pipelineVersion`, every file with its
   size and SHA-256) first, then `poses.json`, `ortho/facet-*.jpg` and `facets-world.json`, `photos/photos.json` and
-  `<name>.jpg` per job photo, `place/model.json` and `placement.json`, `web/`, `viewer/` and `cloud/point-cloud.ply`.
-  What goes in is listed in one place, `scanpipe/job/format.py`.
-- `adopt` takes the stages up to `surface` of an earlier run of the same scan (hard links where possible) with done
-  markers, so the job starts at `place`. `pack` builds the zip from the output as it is (for a result uploaded by hand).
+  `<name>.jpg` per job photo, `place/model.json` and `placement.json`, `web/`, `viewer.json` and the files it names,
+  and `cloud/point-cloud.ply`. What goes in is listed in one place, `scanpipe/job/format.py`. The zip is refused when
+  the output was not placed on the job's model or exceeds the server's limits (2 GiB, 6 GiB unpacked, 20 000 entries).
+- `adopt` copies the stages up to `surface` of an earlier run of the same scan (its `poses.json` must name the job's
+  scan) with done markers, so the job starts at `place`. A stage counts only when the earlier run marked it finished;
+  `--trust` takes unmarked ones (a run made by hand, checked) when their files are there and not empty.
+  `<out>/adopted.json` lists what was taken. `pack` builds the zip from the output as it is (for a result uploaded by
+  hand).
 
 ## Output format (stable)
 

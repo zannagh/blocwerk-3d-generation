@@ -1,6 +1,8 @@
 """A job run with stand-in stages: which stages run, what status.json says, what a failure reports, and that a
 stopped job goes on where it stopped."""
 
+import os
+import signal
 import subprocess
 
 import pytest
@@ -15,6 +17,7 @@ class Stages:
 
     def __init__(self, monkeypatch, fail=None):
         self.ran, self.contexts, self.fail, self.released = [], [], fail or {}, []
+        self.place_inputs = stages.STAGES["place"].inputs  # the real one: pack checks the model place used
         for name in list(stages.STAGES):
             monkeypatch.setitem(stages.STAGES, name, self.make(name))
         self.checks = []
@@ -27,11 +30,15 @@ class Stages:
             self.ran.append(name)
             self.contexts.append((name, ctx.resume_dense))
             if name in self.fail:
-                raise self.fail.pop(name)
+                error = self.fail.pop(name)
+                if error == "SIGTERM":
+                    os.kill(os.getpid(), signal.SIGTERM)
+                raise error
             if name == "viewer":
                 output(ctx.out)
             return {}
-        fn.applies, fn.inputs, fn.intact = (lambda ctx: True), (lambda ctx: None), (lambda ctx: True)
+        fn.applies, fn.intact = (lambda ctx: True), (lambda ctx: True)
+        fn.inputs = self.place_inputs if name == "place" else (lambda ctx: None)
         return fn
 
 
@@ -45,7 +52,7 @@ def test_runs_the_job_stages_and_writes_the_zip(tmp_path, monkeypatch):
     assert fake.ran == run.STAGES
     assert not set(fake.ran) & {"eval-poses", "eval-surface", "facets", "panels"}
     status = fmt.read_status(tmp_path / "work")
-    assert status["state"] == "succeeded" and status["files"] == 14
+    assert status["state"] == "succeeded" and status["files"] == 15
     assert server_check(tmp_path / "work" / "result.zip")["pipelineVersion"] == "scan-process test"
     assert fake.released == [tmp_path / "work" / "out"]
 
@@ -104,7 +111,7 @@ def test_reports_progress_per_stage(tmp_path, monkeypatch):
 @pytest.mark.parametrize("error, retry", [
     (SystemExit("[place] refused, nothing placed: size off by 3 %"), False),
     (SystemExit("[colmap] the image colmap/colmap:test is not on this machine: docker pull colmap/colmap:test"),
-     False),
+     True),
     (SystemExit("[colmap] no docker client reaches an engine; is Docker running?"), True),
     (SystemExit("[dense] 12 of 800 depth/normal maps are missing"), True),
     (MemoryError(), True),
@@ -114,6 +121,37 @@ def test_says_whether_another_try_may_help(tmp_path, monkeypatch, error, retry):
     assert not go(tmp_path)
     status = fmt.read_status(tmp_path / "work")
     assert status["retryable"] is retry and status["reason"].startswith("place: ")
+
+
+@pytest.mark.parametrize("stage, error, retry", [
+    ("sfm", RuntimeError("the mapper registered 12 of 2253 keyframes"), False),
+    ("poses", ValueError("too few registered keyframes"), False),
+    ("sfm", subprocess.CalledProcessError(139, ["docker"]), True),
+    ("sfm", SystemExit("[colmap] no docker client reaches an engine"), True),
+    ("ortho", RuntimeError("x"), True),
+])
+def test_a_scene_that_cannot_be_solved_is_not_retried(tmp_path, monkeypatch, stage, error, retry):
+    Stages(monkeypatch, fail={stage: error})
+    assert not go(tmp_path)
+    assert fmt.read_status(tmp_path / "work")["retryable"] is retry
+
+
+def test_sigterm_leaves_a_failed_status_to_go_on_from(tmp_path, monkeypatch):
+    fake = Stages(monkeypatch, fail={"ortho": "SIGTERM"})
+    assert not go(tmp_path)
+    status = fmt.read_status(tmp_path / "work")
+    assert status["state"] == "failed" and status["retryable"] and "signal" in status["reason"]
+    assert signal.getsignal(signal.SIGTERM) is not run.interrupt
+    fake.ran.clear()
+    assert go(tmp_path) and fake.ran[0] == "ortho"
+
+
+def test_status_lists_adopted_stages(tmp_path, monkeypatch):
+    Stages(monkeypatch)
+    (tmp_path / "work" / "out").mkdir(parents=True)
+    (tmp_path / "work" / "out" / "adopted.json").write_text('{"stages": {"keyframes": "marked", "sfm": "trusted"}}')
+    assert go(tmp_path)
+    assert fmt.read_status(tmp_path / "work")["adopted"] == {"keyframes": "marked", "sfm": "trusted"}
 
 
 def test_a_failed_command_reports_its_last_log_line(tmp_path, monkeypatch):
@@ -129,6 +167,8 @@ def test_a_failed_command_reports_its_last_log_line(tmp_path, monkeypatch):
     (lambda tmp: (tmp / "bundle" / "model.json").write_text("{}"), "not the job's model"),
     (lambda tmp: (tmp / "scan" / "photos" / "p02.jpg").unlink(), "photos/p02.jpg"),
     (lambda tmp: (tmp / "scan" / "manifest.json").write_text('{"scanId": "x", "frames": []}'), "of scan x"),
+    (lambda tmp: (tmp / "scan" / "manifest.json").write_text('{"scanId": "x"}'), "manifest cannot be read"),
+    (lambda tmp: (tmp / "scan" / "manifest.json").write_text('{'), "manifest cannot be read"),
 ])
 def test_refuses_inputs_that_do_not_belong_to_the_job(tmp_path, monkeypatch, make, words):
     fake = Stages(monkeypatch)

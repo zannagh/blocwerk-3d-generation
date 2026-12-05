@@ -10,6 +10,7 @@ photos/<name>.jpg is the exact image the camera and tiles belong to (its SHA-256
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import cv2
@@ -87,6 +88,13 @@ def panels_of(names: list, cameras: list, right: np.ndarray, given: dict | None)
     return [(col, 0) for col in columns([c.centre for c in cameras], right)]
 
 
+def drop_stale_tiles(tiles: Path, names: list[str]):
+    """Tiles of photos this run no longer has: an earlier run's, left out of viewer.json, would only take space."""
+    for folder in tiles.iterdir() if tiles.is_dir() else []:
+        if folder.is_dir() and folder.name not in names:
+            shutil.rmtree(folder)
+
+
 def run(package, out: Path, wall_model: Path, panels: dict | None = None) -> dict:
     doc = json.loads((out / "photos" / "photos.json").read_text(encoding="utf-8"))
     names = list(doc["photos"])
@@ -97,6 +105,7 @@ def run(package, out: Path, wall_model: Path, panels: dict | None = None) -> dic
     cells = panels_of(names, cameras, placed[0].u, panels)
     target = out / "viewer"
     target.mkdir(exist_ok=True)
+    drop_stale_tiles(target / "tiles", names)
     (target / "viewer.json").unlink(missing_ok=True)
     dense = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
     views, depth = open_scene(package, out, dense)
