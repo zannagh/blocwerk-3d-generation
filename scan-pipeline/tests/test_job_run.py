@@ -138,10 +138,13 @@ def test_a_scene_that_cannot_be_solved_is_not_retried(tmp_path, monkeypatch, sta
 
 def test_sigterm_leaves_a_failed_status_to_go_on_from(tmp_path, monkeypatch):
     fake = Stages(monkeypatch, fail={"ortho": "SIGTERM"})
+    removed = []
+    monkeypatch.setattr(run, "remove_containers", lambda ctx: removed.append(ctx.out))
     assert not go(tmp_path)
     status = fmt.read_status(tmp_path / "work")
     assert status["state"] == "failed" and status["retryable"] and "signal" in status["reason"]
     assert signal.getsignal(signal.SIGTERM) is not run.interrupt
+    assert removed == [tmp_path / "work" / "out"]  # COLMAP containers of the job do not outlive it
     fake.ran.clear()
     assert go(tmp_path) and fake.ran[0] == "ortho"
 

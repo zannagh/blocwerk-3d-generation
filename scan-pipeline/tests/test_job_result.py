@@ -152,3 +152,10 @@ def test_a_document_is_a_file_or_a_rows_json_field(tmp_path):
     assert result.document(plain) == b'{"segments": []}'
     assert result.document(row_export(tmp_path / "row.json", "{\"name\": \"Dachschräge\"}".encode())) == \
         "{\"name\": \"Dachschräge\"}".encode()
+
+
+def test_a_row_whose_json_is_no_string_is_refused(tmp_path):
+    row = tmp_path / "row.json"
+    row.write_text(json.dumps({"Id": "f807", "Json": {"segments": []}}), encoding="utf-8")
+    with pytest.raises(result.ResultError, match="not a string"):
+        result.document(row)

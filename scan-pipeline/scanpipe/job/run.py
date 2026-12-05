@@ -68,6 +68,15 @@ def context(job: fmt.Job, bundle: Path, scan: Path, out: Path, colmap_image: str
                           photo_panels={p.name: (p.col, p.row) for p in job.photos} or None)
 
 
+def remove_containers(ctx: stages.Context | None):
+    """After a stop: COLMAP containers of this job that still run are removed (the volumes stay for the next try)."""
+    for name in REMOTE if ctx is not None and ctx.colmap_image else ():
+        try:
+            ctx.mesher(name).remove_containers()
+        except (subprocess.CalledProcessError, OSError, SystemExit) as error:
+            print(f"[job] could not remove the {name} containers: {error}", file=sys.stderr)
+
+
 def release_volumes(ctx: stages.Context):
     """After success the job's Docker volumes go; a failure keeps them for the next try."""
     for name in REMOTE:
@@ -98,9 +107,9 @@ def retryable(error: BaseException, stage: str | None) -> bool:
     return not (message.startswith("[place] refused") or stage in SCENE)
 
 
-def execute(job: fmt.Job, bundle: Path, scan: Path, work: Path, colmap_image: str, progress) -> dict:
+def execute(job: fmt.Job, bundle: Path, scan: Path, work: Path, colmap_image: str, progress, held: dict) -> dict:
     out = work / "out"
-    ctx = context(job, bundle, scan, out, colmap_image)
+    ctx = held["ctx"] = context(job, bundle, scan, out, colmap_image)
     checked = []
 
     def started(name):
@@ -120,7 +129,7 @@ def execute(job: fmt.Job, bundle: Path, scan: Path, work: Path, colmap_image: st
 def run(bundle: Path, scan: Path, work: Path, colmap_image: str) -> bool:
     """Runs the job; True when result.zip is written. status.json says what happened either way."""
     work.mkdir(parents=True, exist_ok=True)
-    current = {"stage": None}
+    current, held = {"stage": None}, {}
 
     def progress(name):
         current["stage"] = name
@@ -131,9 +140,11 @@ def run(bundle: Path, scan: Path, work: Path, colmap_image: str) -> bool:
     try:
         job = fmt.read_job(bundle / fmt.JOB_FILE)
         status(work, "running", stage="start", index=0, count=len(STAGES), jobId=job.job_id)
-        doc = execute(job, bundle, scan, work, colmap_image, progress)
+        doc = execute(job, bundle, scan, work, colmap_image, progress, held)
     except (Exception, SystemExit) as error:  # every way a stage stops: the runner needs the reason
         traceback.print_exc()
+        if isinstance(error, Interrupted):
+            remove_containers(held.get("ctx"))
         status(work, "failed", stage=current["stage"], reason=reason_of(error, work / "out", current["stage"]),
                retryable=retryable(error, current["stage"]), adopted=adopt.adopted(work / "out"))
         return False

@@ -25,6 +25,11 @@ with open(store / "calls.jsonl", "a") as handle:
     handle.write(json.dumps(args) + "\\n")
 if args[0] == "version":
     sys.exit(0)
+if args[0] == "ps":
+    print(os.environ.get("STAND_IN_PS", ""))
+    sys.exit(0)
+if args[0] == "rm":
+    sys.exit(0)
 if args[0] == "volume":
     folder = store / args[-1]
     if args[1] == "create":
@@ -276,3 +281,17 @@ def test_a_job_lists_the_sizes_of_its_files_and_removes_some(client, tmp_path):
     assert runner.sizes("mvs") == {"a.bin": 120, "b.bin": 0} and runner.sizes("nowhere") == {}
     runner.remove("mvs/a.bin", "mvs/b.bin", "mvs/never-there.bin")
     assert runner.sizes("mvs") == {}
+
+
+def test_a_stopped_jobs_containers_are_found_by_label_and_removed(client, tmp_path, monkeypatch):
+    runner = DockerRunner(job(tmp_path), "job", "image:tag")
+    runner.reset()
+    runner.mkdir("x")
+    run = next(c for c in calls(client) if c[0] == "run")
+    assert run[run.index("--label") + 1] == "scanpipe.job=scanpipe-job"
+    monkeypatch.setenv("STAND_IN_PS", "abc123\ndef456")
+    assert runner.remove_containers() == ["abc123", "def456"]
+    assert ["ps", "-aq", "--filter", "label=scanpipe.job=scanpipe-job"] in calls(client)
+    assert ["rm", "-f", "abc123", "def456"] in calls(client)
+    monkeypatch.setenv("STAND_IN_PS", "")
+    assert runner.remove_containers() == []
