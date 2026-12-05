@@ -8,6 +8,7 @@ Runs the stages in order. Each stage writes <out>/<stage>/ and, when it finished
 
 import argparse
 import json
+import os
 import time
 from pathlib import Path
 
@@ -62,15 +63,20 @@ def finished(marker: Path, fn, ctx) -> bool:
 def main(argv=None):
     args = parse(argv)
     out = args.out.expanduser().resolve()
-    done = out / ".done"
-    done.mkdir(parents=True, exist_ok=True)
     package = ScanPackage.open(args.package)
     ctx = stages.Context(package=package, out=out, gpu_pc=args.gpu_pc, wall_model=args.wall_model,
                          ground_truth=args.ground_truth, keep_remote=args.keep_remote, remove_floor=args.remove_floor, photos=args.photos,
                          reference=args.reference, place_by_markers=args.place_by_markers,
                          colmap_image=args.colmap_image, resume_dense=args.resume_dense)
     todo = [args.only] if args.only else ORDER[ORDER.index(args.start):] if args.start else ORDER
-    forced = bool(args.start or args.only)
+    run_stages(ctx, todo, forced=bool(args.start or args.only))
+
+
+def run_stages(ctx, todo, forced=False, on_start=None):
+    """Runs the stages named in `todo` in order, skipping finished and not applicable ones. `on_start(name)` is called
+    before a stage runs (job mode reports it)."""
+    done = ctx.out / ".done"
+    done.mkdir(parents=True, exist_ok=True)
     iteration = bench.iteration_id()
     for name in todo:
         marker = done / f"{name}.json"
@@ -81,18 +87,21 @@ def main(argv=None):
         if not fn.applies(ctx):
             print(f"[{name}] not applicable, skipped", flush=True)
             continue
+        if on_start:
+            on_start(name)
         print(f"[{name}] running", flush=True)
         marker.unlink(missing_ok=True)  # a run that fails leaves the stage unfinished
         start = time.time()
         ctx.remote_peaks = None
         stats = fn(ctx)
         seconds = round(time.time() - start, 1)
-        row = bench.record(out, iteration, name, seconds, ctx.host_of(name), stats, ctx.remote_peaks)
-        with open(marker, "w", encoding="utf-8") as handle:
+        row = bench.record(ctx.out, iteration, name, seconds, ctx.host_of(name), stats, ctx.remote_peaks)
+        partial = marker.with_name(marker.name + ".part")  # a marker is whole or not there
+        with open(partial, "w", encoding="utf-8") as handle:
             json.dump({"stage": name, "seconds": seconds, "host": ctx.host_of(name), "iteration": iteration,
                        "inputs": fn.inputs(ctx), "benchmark": row, "stats": stats}, handle, indent=1)
+        os.replace(partial, marker)
         print(f"[{name}] finished in {seconds:.0f} s: {json.dumps(stats)[:400]}", flush=True)
-
 
 if __name__ == "__main__":
     main()

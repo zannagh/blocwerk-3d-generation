@@ -4,11 +4,13 @@ of the scan rendered from that camera, and the web mesh cut into pieces. viewer/
 it the stage is not finished.
 
 The first photo given is the panel at col 0; the others get columns left and right of it by where they were taken.
+A job names each photo's panel itself (`panels`: name to (col, row)); those are used as given.
 photos/<name>.jpg is the exact image the camera and tiles belong to (its SHA-256 is listed).
 """
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import cv2
@@ -55,10 +57,10 @@ def tiles(cam, photo, views, depth, cache, model_facets, M, folder: Path) -> dic
     return dict(sorted(levels.items()))
 
 
-def photo_entry(out: Path, name: str, cam, col: int, M, stamps: dict, build) -> dict:
+def photo_entry(out: Path, name: str, cam, panel: tuple[int, int], M, stamps: dict, build) -> dict:
     """One photo of viewer.json; its tiles are kept only if made from the same photo, camera and scan (viewer_store)."""
     jpg = out / "photos" / f"{name}.jpg"
-    entry = {"name": name, "col": col, "row": 0, "photoSha256": hashlib.sha256(jpg.read_bytes()).hexdigest(),
+    entry = {"name": name, "col": panel[0], "row": panel[1], "photoSha256": hashlib.sha256(jpg.read_bytes()).hexdigest(),
              "width": cam.width, "height": cam.height, "camera": model_camera(cam, M),
              "tile": viewer_tiles.TILE, "fade": FADE}
     key = {**stamps, "photoSha256": entry["photoSha256"], "camera": entry["camera"], "tile": entry["tile"]}
@@ -76,16 +78,34 @@ def add_faces(photos: list, cameras: list, dense, facets: list, registered: dict
         entry["camera"] = {**entry["camera"], "faces": found}
 
 
-def run(package, out: Path, wall_model: Path) -> dict:
+def panels_of(names: list, cameras: list, right: np.ndarray, given: dict | None) -> list[tuple[int, int]]:
+    """(col, row) per photo: the given ones, else columns by where the photos were taken."""
+    if given is not None:
+        missing = [n for n in names if n not in given]
+        if missing:
+            raise RuntimeError(f"no panel given for photo(s) {missing}")
+        return [tuple(given[n]) for n in names]
+    return [(col, 0) for col in columns([c.centre for c in cameras], right)]
+
+
+def drop_stale_tiles(tiles: Path, names: list[str]):
+    """Tiles of photos this run no longer has: an earlier run's, left out of viewer.json, would only take space."""
+    for folder in tiles.iterdir() if tiles.is_dir() else []:
+        if folder.is_dir() and folder.name not in names:
+            shutil.rmtree(folder)
+
+
+def run(package, out: Path, wall_model: Path, panels: dict | None = None) -> dict:
     doc = json.loads((out / "photos" / "photos.json").read_text(encoding="utf-8"))
     names = list(doc["photos"])
     M = np.array(json.load(open(out / "ortho" / "facets-world.json", encoding="utf-8"))["model_to_world"])
     model_facets = facet_model.load_facets(wall_model)
     placed = facet_model.transform(model_facets, M)
     cameras = [PhotoCamera.from_json(doc["photos"][n]["camera"]) for n in names]
-    cols = columns([c.centre for c in cameras], placed[0].u)
+    cells = panels_of(names, cameras, placed[0].u, panels)
     target = out / "viewer"
     target.mkdir(exist_ok=True)
+    drop_stale_tiles(target / "tiles", names)
     (target / "viewer.json").unlink(missing_ok=True)
     dense = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
     views, depth = open_scene(package, out, dense)
@@ -95,7 +115,7 @@ def run(package, out: Path, wall_model: Path) -> dict:
         return tiles(cam, photo, views, depth, cache, model_facets, M, folder)
 
     stamps = viewer_store.stamps(out, wall_model)
-    photos = [photo_entry(out, n, c, col, M, stamps, build) for n, c, col in zip(names, cameras, cols)]
+    photos = [photo_entry(out, n, c, cell, M, stamps, build) for n, c, cell in zip(names, cameras, cells)]
     add_faces(photos, cameras, dense, placed, doc["photos"])
     mesh = viewer_mesh.write(out, target / "mesh", model_facets[0])
     result = {"version": 1, "frame": "wall model, millimetres", "photos": photos, "mesh": mesh}
