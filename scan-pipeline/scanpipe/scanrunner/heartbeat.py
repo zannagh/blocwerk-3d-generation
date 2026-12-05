@@ -1,6 +1,6 @@
 """The lease heartbeat: a progress call every `interval` seconds (the lease is 5 min) with what the job does now.
 When the server takes the job away (404, 410, a refused key) `lost` is set and the job stops; network trouble is
-retried at the next beat."""
+retried at the next beat, and so is anything unexpected: the heartbeat stops only with the job."""
 
 import logging
 import threading
@@ -29,6 +29,8 @@ class Heartbeat:
             self.lost.set()
         except Transient as error:
             log.warning("progress not delivered (%s); trying again at the next beat", error)
+        except Exception:  # a beat that breaks must not end the beating: the lease would run out
+            log.exception("progress failed; trying again at the next beat")
 
     def loop(self):
         while not self.stopping.is_set() and not self.lost.is_set():

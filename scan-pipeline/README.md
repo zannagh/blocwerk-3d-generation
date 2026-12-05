@@ -138,29 +138,38 @@ time across all of them. It runs inside the WSL distro on the PC (or on Linux), 
 scan-runner --instance https://blocwerk.app=~/.config/scan-runner/prod.key \
             --instance https://experimental.blocwerk.app=~/.config/scan-runner/exp.key \
             --work-root ~/scan-jobs --colmap-image colmap/colmap:20261109.9263 \
-            [--busy-lock /mnt/c/BlocwerkScans/busy.lock] [--once]
+            [--busy-lock /mnt/c/BlocwerkScans/busy.lock] [--min-free-gb 60] [--once]
 ```
 
 - Each `--instance URL=KEYFILE` is an instance and the file with this runner's `bwr_` key there. Keys are read from
-  their files and sent only in the Authorization header, never printed.
+  their files and sent only in the Authorization header, never printed; a redirect is not followed (it would carry the
+  key elsewhere).
 - The instances are asked for a job in turn (round robin: after a job from one, the next one is asked first). One
   that is down waits on its own back-off (up to 5 min) without holding up the others; one that refuses its key is no
   longer asked, and when all have, the runner ends with exit code 3.
-- Before each claim: Docker answers, the image is there, and no other live process holds the busy lock. Hello names the
-  capability `process-scan`; a claim of another kind is handed back.
-- One busy lock for all instances: held while any job runs (process, host, instance and job; a lock whose process is
-  gone is taken over), so the machine runs one scan at a time and its idle power-off waits.
+- Before each claim: at least `--min-free-gb` free under the work root, Docker answers, the image is there, and no other
+  live process holds the busy lock. Hello names the capability `process-scan`; a claim of another kind, or one that
+  meets a lock taken in the meantime, is handed back at once (as a shutdown: no attempt used).
+- One busy lock for all instances: held while any job runs, so the machine runs one scan at a time and its idle
+  power-off waits. It names host, boot, pid and the process's start time; a lock from another boot, of a dead process,
+  or whose pid now belongs to a process started at another time (a pid reused after a reboot, the runner's own
+  included) is taken over. The lock appears whole in one step, and of two runners taking over a stale lock one wins.
 - Per instance and scan a work folder `<work-root>/<instance>/scan-<scan id>`: the bundle (`job.json`, `model.json`
   only) and every scan file are downloaded into it, each resumed with `Range` after a cut and kept only when size and
   SHA-256 match; files there already are not fetched again.
 - `scan-job run` as a child process; the heartbeat (every 30 s, at most a third of the lease) reports the transfer, then
   the pipeline's stage from `status.json` ("ortho", stage 7 of 12).
 - The result zip goes up with `PUT .../result`; busy servers are retried with back-off, a refused zip (413, 415, 422)
-  fails the job without retry. Once delivered, the work folder is removed.
-- A failed pipeline fails the job with the reason and `retryable` from `status.json`. A job the server takes away (404,
-  410) stops the pipeline and reports nothing. SIGTERM or Ctrl-C stops the pipeline and hands the job back
-  (`shutdown`, the number of finished stages as the checkpoint). A PC switched off mid-run: the lease runs out, the
-  runner claims the job again after the restart and `scan-job` goes on from its last finished stage.
+  fails the job without retry. A transfer that gives up after its tries fails the job as `unreachable`.
+- A failed pipeline fails the job with the reason and `retryable` from `status.json`; anything else that breaks a job
+  fails just that job (not retried when the server's data cannot be used) and the runner goes on. A job the server
+  takes away (404, 410) stops the pipeline and reports nothing. SIGTERM or Ctrl-C stops the pipeline (and its COLMAP
+  containers) and hands the job back (`shutdown`, the number of finished stages as the checkpoint), also when the
+  pipeline got the same signal; the pipeline gets at most 45 s to stop, inside systemd's default `TimeoutStopSec` of 90 s. A PC switched
+  off mid-run: the lease runs out, the runner claims the job again after the restart and `scan-job` goes on from its
+  last finished stage.
+- The work folder is removed once the result is delivered, when the job is over for good (410 "over") and when it
+  failed in a way no other try would fix; a job back in the queue keeps it.
 
 ## Output format (stable)
 

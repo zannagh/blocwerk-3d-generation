@@ -17,6 +17,7 @@ from .runner import read_peaks, run_logged
 
 WINDOWS_DOCKER = "/mnt/c/Program Files/Docker/Docker/resources/bin/docker.exe"
 WORK = "/work"
+LABEL = "scanpipe.job"  # names the job volume on every container, so a stopped job's containers can be found
 # runs colmap, samples GPU memory every 5 s and reports it with the container's peak memory (file cache included)
 SAMPLED = """
 (v=0; while true; do g=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | head -n 1)
@@ -59,7 +60,8 @@ class DockerRunner:
         self.docker = find_docker()
 
     def _container(self, entrypoint: str, *args: str, extra: tuple = ()) -> list[str]:
-        return [self.docker, "run", "--rm", "--pull", "never", "--network", "none", *extra,
+        return [self.docker, "run", "--rm", "--pull", "never", "--network", "none", "--label", f"{LABEL}={self.volume}",
+                *extra,
                 "-v", f"{self.volume}:{WORK}", "-w", WORK, "--entrypoint", entrypoint, self.image, *args]
 
     def colmap(self, *args: str, log: str | None = None):
@@ -118,6 +120,15 @@ class DockerRunner:
 
     def remove(self, *rel: str):
         run_logged(self._container("rm", "-f", "--", *rel))
+
+    def remove_containers(self):
+        """Removes this job's containers that are still running (a stopped pipeline leaves COLMAP behind otherwise:
+        ending the docker client does not end its container)."""
+        found = subprocess.run([self.docker, "ps", "-aq", "--filter", f"label={LABEL}={self.volume}"],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True).stdout.split()
+        if found:
+            run_logged([self.docker, "rm", "-f", *found])
+        return found
 
     def reset(self):
         """An empty job: a rerun must not see an earlier database or model."""

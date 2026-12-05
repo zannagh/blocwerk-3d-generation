@@ -27,6 +27,16 @@ def check_server(url: str, insecure_http: bool = False) -> str:
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), "", ""))
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is answered as the refusal it is: following it would carry the key to wherever it points."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
 def problem_reason(text: str) -> str | None:
     try:
         doc = json.loads(text)
@@ -54,7 +64,7 @@ class Api:
             raise ValueError("the runner key must be a bwr_ key")
         self.server, self.key = server, key
         self.token = uuid.uuid4().hex  # this process's claim token
-        self.open = opener or urllib.request.urlopen
+        self.open = opener or OPENER.open
 
     def request(self, method: str, path: str, body=None, headers=None, timeout=TIMEOUT, length=None):
         """The open response for 2xx; raises the refusal otherwise. `body` is bytes, a file or None."""

@@ -1,7 +1,12 @@
 """One claimed process-scan job: bundle and scan files down, `scan-job run` as a child process, the result up.
 
 The work folder is per scan (`<root>/scan-<scan id>`), so a job that comes back after the PC was off, or a new job
-for the same scan, finds its files and finished stages. It is removed once the server took the result.
+for the same scan, finds its files and finished stages. It is removed once the server took the result, when the job
+is over for good (410 "over"), and when it failed in a way another try would not fix; a job only back in the queue
+keeps it.
+
+Stopping: the runner's SIGTERM (or one sent to the whole service) stops the pipeline within GRACE seconds and hands the
+job back as a shutdown, so systemd's default 90 s stop timeout (TimeoutStopSec) is enough.
 """
 
 import logging
@@ -9,18 +14,19 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..job import format as fmt
 from . import transfer
+from .either import Either
 from .errors import Gone, Rejected, Stopped, Transient, Unauthorized
 from .heartbeat import Heartbeat
 
 log = logging.getLogger("scan-runner")
 POLL = 5.0
-GRACE = 120  # seconds the pipeline gets after SIGTERM to note where it stopped
+GRACE = 45  # seconds the pipeline gets after SIGTERM to note where it stopped and remove its containers
+BAD_JOB = (fmt.JobError, ValueError, KeyError, TypeError)  # what the server sent cannot be used: no retry
 
 
 @dataclass
@@ -28,23 +34,8 @@ class Settings:
     root: Path  # work folders live here
     colmap_image: str
     heartbeat: float = 30.0
+    min_free: int = 60 << 30  # bytes free under root before a claim
     pipeline: tuple = (sys.executable, "-m", "scanpipe.job.cli")  # scan-job
-
-
-class Either:
-    """Set when any of its events is: the runner stops, or the server took the job away."""
-
-    def __init__(self, *events):
-        self.events = events
-
-    def is_set(self) -> bool:
-        return any(event.is_set() for event in self.events)
-
-    def wait(self, seconds: float) -> bool:
-        end = time.monotonic() + seconds
-        while not self.is_set() and time.monotonic() < end:
-            self.events[0].wait(min(1.0, max(0.0, end - time.monotonic())))
-        return self.is_set()
 
 
 def work_folder(root: Path, claim: dict) -> Path:
@@ -64,23 +55,27 @@ def describe(progress: transfer.Progress, work: Path):
     return body
 
 
+def end_child(child: subprocess.Popen):
+    child.terminate()  # scan-job notes the stop in status.json and removes its containers; finished stages stay
+    try:
+        child.wait(GRACE)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+
+
 def pipeline(settings: Settings, work: Path, halt) -> int | None:
-    """Runs scan-job; its exit code, or None when it was stopped (the runner stops or the job was taken away)."""
+    """Runs scan-job; its exit code, or None when it was stopped (the runner stops or the job was taken away), also
+    when the stop and the child's own end come together (a SIGTERM to the whole service reaches both)."""
     command = [*settings.pipeline, "run", "--bundle", str(work / "bundle"), "--scan",
                str(work / "scan"), "--work", str(work), "--colmap-image", settings.colmap_image]
     with open(work / "pipeline.log", "a", encoding="utf-8") as log_file:
         child = subprocess.Popen(command, stdout=log_file, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-        while child.poll() is None:
-            if halt.is_set():
-                child.terminate()  # scan-job notes the stop in status.json; finished stages stay
-                try:
-                    child.wait(GRACE)
-                except subprocess.TimeoutExpired:
-                    child.kill()
-                    child.wait()
-                return None
+        while child.poll() is None and not halt.is_set():
             halt.wait(POLL)
-    return child.returncode
+        if child.poll() is None:
+            end_child(child)
+    return None if halt.is_set() else child.returncode
 
 
 def failure(work: Path, code: int) -> dict:
@@ -103,21 +98,26 @@ class ScanJob:
         self.progress = transfer.Progress()
 
     def run(self) -> str:
-        """Does the job; returns what became of it: delivered, failed, rejected, stopped or lost."""
+        """Does the job; returns what became of it: delivered, failed, rejected, stopped, requeued or over."""
         self.work.mkdir(parents=True, exist_ok=True)
         interval = min(self.settings.heartbeat, max(5.0, self.claim.get("leaseSeconds", 300) / 3))
         with Heartbeat(self.api, self.job_id, describe(self.progress, self.work), interval) as beat:
             try:
-                return self.steps(beat)
-            except (Gone, Unauthorized):
-                return "lost"
+                return self.steps(Either(self.stop, beat.lost))
+            except Gone as error:
+                return self.taken(error.over)
+            except Unauthorized:
+                return "requeued"
             except Stopped:
-                return self.stopped(beat)
-            except (fmt.JobError, Transient) as error:
-                return self.give_up(str(error), retryable=isinstance(error, Transient))
+                return self.taken(beat.over) if beat.lost.is_set() else self.stopped()
+            except Transient as error:  # a transfer gave up: the network or the server stayed away
+                return self.give_up({"reason": str(error)[:1000], "unreachable": True}, "failed")
+            except Exception as error:  # anything else ends this job, never the runner
+                log.exception("job %s broke", self.job_id)
+                retry = not isinstance(error, BAD_JOB)
+                return self.give_up({"reason": f"runner: {error}"[:1000], "retryable": retry}, "failed")
 
-    def steps(self, beat) -> str:
-        halt = Either(self.stop, beat.lost)
+    def steps(self, halt) -> str:
         transfer.bundle(self.api, self.claim, self.work, halt)
         transfer.scan_files(self.api, self.job_id, self.work / "scan", self.progress, halt)
         self.progress.stage, self.progress.detail = "pipeline", None
@@ -125,26 +125,36 @@ class ScanJob:
         if code is None:
             raise Stopped("pipeline stopped")
         if code != 0:
-            body = failure(self.work, code)
-            return self.give_up(body["reason"], body["retryable"])
+            return self.give_up(failure(self.work, code), "failed")
         try:
             transfer.upload(self.api, self.job_id, self.work / fmt.RESULT_ZIP, self.progress, halt)
         except Rejected as error:
-            return self.give_up(f"the server refused the result: {error}", retryable=False, outcome="rejected")
-        shutil.rmtree(self.work, ignore_errors=True)
+            return self.give_up({"reason": f"the server refused the result: {error}", "retryable": False},
+                                "rejected")
+        self.remove_work()
         return "delivered"
 
-    def stopped(self, beat) -> str:
-        if beat.lost.is_set():
-            return "lost"
+    def taken(self, over: bool) -> str:
+        """The server took the job away: over for good drops the work folder, back in the queue keeps it."""
+        if over:
+            self.remove_work()
+            return "over"
+        return "requeued"
+
+    def stopped(self) -> str:
         self.send_fail({"reason": "the runner is stopping", "shutdown": True,
                         "checkpointStep": finished_stages(self.work)})
         return "stopped"
 
-    def give_up(self, reason: str, retryable: bool, outcome: str = "failed") -> str:
-        log.error("job %s failed: %s", self.job_id, reason)
-        self.send_fail({"reason": reason[:1000], "retryable": retryable})
+    def give_up(self, body: dict, outcome: str) -> str:
+        log.error("job %s failed: %s", self.job_id, body.get("reason"))
+        self.send_fail(body)
+        if body.get("retryable") is False:  # no other try will use the files
+            self.remove_work()
         return outcome
+
+    def remove_work(self):
+        shutil.rmtree(self.work, ignore_errors=True)
 
     def send_fail(self, body: dict):
         try:

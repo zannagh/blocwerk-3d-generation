@@ -76,7 +76,8 @@ class Handler(BaseHTTPRequestHandler):
         if queued:
             status = queued.pop(0)
             body = json.dumps({"reason": "over"}).encode() if status == 410 else b"{}"
-            self.reply(status, body, headers={"Retry-After": "0"})
+            headers = {"Retry-After": "0", **({"Location": "/leak"} if 300 <= status < 400 else {})}
+            self.reply(status, body, headers=headers)
             return True
         return False
 

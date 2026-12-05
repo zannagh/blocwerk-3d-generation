@@ -4,7 +4,7 @@ time across all of them.
   scan-runner --instance https://blocwerk.app=~/.config/scan-runner/prod.key \\
               --instance https://experimental.blocwerk.app=~/.config/scan-runner/exp.key \\
               --work-root ~/scan-jobs --colmap-image colmap/colmap:20261109.9263 \\
-              [--busy-lock /mnt/c/BlocwerkScans/busy.lock] [--once]
+              [--busy-lock /mnt/c/BlocwerkScans/busy.lock] [--min-free-gb 60] [--once]
 
 Each instance has its own runner key, read from its file and never printed. The instances are asked in turn; one that
 is down waits on its own back-off, one that refuses its key is dropped (exit code 3 once all are). Before each claim the
@@ -17,6 +17,7 @@ import argparse
 import dataclasses
 import logging
 import platform
+import shutil
 import signal
 import sys
 import threading
@@ -41,6 +42,8 @@ def parse(argv):
     p.add_argument("--work-root", type=Path, required=True)
     p.add_argument("--colmap-image", required=True)
     p.add_argument("--busy-lock", type=Path, default=Path("/mnt/c/BlocwerkScans/busy.lock"))
+    p.add_argument("--min-free-gb", type=float, default=60.0, help="take no job with less free disk under the work "
+                   "root (a scan takes about 5 GB of files and up to 20 GB of work)")
     p.add_argument("--once", action="store_true", help="stop after one job")
     return p.parse_args(argv)
 
@@ -54,24 +57,42 @@ def hello_body() -> dict:
             "capabilities": [CAPABILITY], "paused": False}
 
 
-def ready(image: str, lock: BusyLock) -> str | None:
+def free_bytes(root: Path) -> int:
+    folder = root
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    return shutil.disk_usage(folder).free
+
+
+def ready(image: str, lock: BusyLock, root: Path, min_free: int) -> str | None:
     """Why this machine cannot take a job now, or None."""
+    free = free_bytes(root)
+    if free < min_free:
+        return f"only {free >> 30} GB free under {root} (a job needs {min_free >> 30} GB)"
     try:
         check_image(image)
     except SystemExit as error:
         return str(error)
-    holder = lock.holder()
-    if holder and not lock.stale():
+    if lock.held():
+        holder = lock.holder() or {}
         return f"the busy lock is held by {holder.get('host')} pid {holder.get('pid')}"
     return None
+
+
+def hand_back(instance: Instance, claim: dict, reason: str) -> str:
+    """Gives a claimed job back at once, as a shutdown: it costs no attempt and another runner may take it."""
+    instance.api.fail(claim["jobId"], {"reason": reason, "shutdown": True})
+    return "handed back"
 
 
 def run_claim(instance: Instance, claim: dict, settings: Settings, lock: BusyLock, stop) -> str:
     """One claimed job under the busy lock, in the instance's own work root (scan ids are per instance)."""
     if claim.get("kind") != CAPABILITY:
-        instance.api.fail(claim["jobId"], {"reason": f"this runner does only {CAPABILITY}", "retryable": True})
-        return "handed back"
-    lock.acquire(f"{instance.name}/{claim['jobId']}")
+        return hand_back(instance, claim, f"this runner does only {CAPABILITY}")
+    try:
+        lock.acquire(f"{instance.name}/{claim['jobId']}")
+    except FileExistsError:
+        return hand_back(instance, claim, "the machine became busy with another job")
     with lock:
         own = dataclasses.replace(settings, root=settings.root / instance.name)
         return ScanJob(instance.api, claim, own, stop).run()
@@ -84,7 +105,7 @@ def serve(instances: list[Instance], settings: Settings, lock: BusyLock, stop, o
     while not stop.is_set():
         if not rotation.live():
             return 3
-        reason = ready(settings.colmap_image, lock)
+        reason = ready(settings.colmap_image, lock, settings.root, settings.min_free)
         if reason:
             log.warning("not taking jobs: %s", reason)
             stop.wait(IDLE)
@@ -98,7 +119,11 @@ def serve(instances: list[Instance], settings: Settings, lock: BusyLock, stop, o
             continue
         try:
             outcome = run_claim(instance, claim, settings, lock, stop)
-        except (Transient, Gone, Rejected, FileExistsError) as error:  # the lease runs out; the job comes back
+        except (Transient, Gone, Rejected) as error:  # handing back failed: the lease runs out, the job comes back
+            rotation.failed(instance, error)
+            continue
+        except Exception as error:  # nothing that goes wrong with one job ends the runner
+            log.exception("%s job %s", instance.name, claim.get("jobId"))
             rotation.failed(instance, error)
             continue
         log.info("%s job %s: %s", instance.name, claim["jobId"], outcome)
@@ -118,7 +143,8 @@ def run(argv=None) -> int:
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
-    settings = Settings(root=args.work_root.expanduser().resolve(), colmap_image=args.colmap_image)
+    settings = Settings(root=args.work_root.expanduser().resolve(), colmap_image=args.colmap_image,
+                        min_free=int(args.min_free_gb * (1 << 30)))
     return serve(instances, settings, BusyLock(args.busy_lock), stop, args.once)
 
 
