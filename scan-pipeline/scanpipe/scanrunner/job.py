@@ -26,7 +26,8 @@ from .heartbeat import Heartbeat
 log = logging.getLogger("scan-runner")
 POLL = 5.0
 GRACE = 45  # seconds the pipeline gets after SIGTERM to note where it stopped and remove its containers
-BAD_JOB = (fmt.JobError, ValueError, KeyError, TypeError)  # what the server sent cannot be used: no retry
+STOP_REPORT = 15  # seconds per try to hand the job back; GRACE + 2 tries + one wait of at most STOP_WAIT: under 90 s
+STOP_WAIT = 10
 
 
 @dataclass
@@ -112,10 +113,11 @@ class ScanJob:
                 return self.taken(beat.over) if beat.lost.is_set() else self.stopped()
             except Transient as error:  # a transfer gave up: the network or the server stayed away
                 return self.give_up({"reason": str(error)[:1000], "unreachable": True}, "failed")
-            except Exception as error:  # anything else ends this job, never the runner
+            except fmt.JobError as error:  # what the server sent cannot be used: another try gets the same
+                return self.give_up({"reason": str(error)[:1000], "retryable": False}, "failed")
+            except Exception as error:  # anything else (a runner bug too) ends this job, never the runner
                 log.exception("job %s broke", self.job_id)
-                retry = not isinstance(error, BAD_JOB)
-                return self.give_up({"reason": f"runner: {error}"[:1000], "retryable": retry}, "failed")
+                return self.give_up({"reason": f"runner: {error}"[:1000], "retryable": True}, "failed")
 
     def steps(self, halt) -> str:
         transfer.bundle(self.api, self.claim, self.work, halt)
@@ -143,7 +145,8 @@ class ScanJob:
 
     def stopped(self) -> str:
         self.send_fail({"reason": "the runner is stopping", "shutdown": True,
-                        "checkpointStep": finished_stages(self.work)})
+                        "checkpointStep": finished_stages(self.work)}, tries=2, timeout=STOP_REPORT,
+                       longest=STOP_WAIT)
         return "stopped"
 
     def give_up(self, body: dict, outcome: str) -> str:
@@ -156,8 +159,9 @@ class ScanJob:
     def remove_work(self):
         shutil.rmtree(self.work, ignore_errors=True)
 
-    def send_fail(self, body: dict):
+    def send_fail(self, body: dict, tries: int = 3, timeout: float = 60, longest: float = 60):
         try:
-            transfer.retried(lambda: self.api.fail(self.job_id, body), "fail", threading.Event(), tries=3)
+            transfer.retried(lambda: self.api.fail(self.job_id, body, timeout), "fail", threading.Event(), tries,
+                             longest)
         except (Gone, Unauthorized, Rejected, Transient) as error:
             log.warning("could not report the job's end (%s); the lease runs out instead", error)

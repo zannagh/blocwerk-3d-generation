@@ -35,6 +35,7 @@ class State:
         self.cut = {}  # file name -> bytes to send before dropping the connection, once
         self.corrupt = {}  # file name -> other bytes to send instead, once
         self.ranges = []  # (file name, first byte asked for)
+        self.listing_override = None  # a scan listing to answer instead of the right one
 
     def claim(self) -> dict:
         return {"jobId": JOB, "kind": "process-scan", "quality": "draft", "leaseSeconds": 300,
@@ -118,7 +119,7 @@ class Handler(BaseHTTPRequestHandler):
             listing = {"scanId": self.state.scan_id, "manifestBytes": len(manifest), "manifestSha256": sha(manifest),
                        "files": [{"name": n, "bytes": len(d), "sha256": sha(d)} for n, d in self.state.scan.items()
                                  if n != "manifest.json"]}
-            return self.reply(200, json.dumps(listing).encode())
+            return self.reply(200, json.dumps(self.state.listing_override or listing).encode())
         if self.path == f"{base}/scan/manifest":
             return self.file("manifest.json", self.state.scan["manifest.json"])
         name = unquote(self.path.removeprefix(f"{base}/scan/files/"))

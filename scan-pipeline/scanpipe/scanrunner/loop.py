@@ -102,6 +102,8 @@ def serve(instances: list[Instance], settings: Settings, lock: BusyLock, stop, o
     """Asks the instances in turn and runs their jobs until `stop` (or one job with `once`). Exit code: 0, or 3
     when every instance refused its key."""
     rotation = Rotation(instances, hello_body())
+    if lock.path.parent.is_dir():
+        lock.sweep()
     while not stop.is_set():
         if not rotation.live():
             return 3
