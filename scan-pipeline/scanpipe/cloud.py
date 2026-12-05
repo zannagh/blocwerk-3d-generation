@@ -17,15 +17,27 @@ from . import surface
 OUT = Path("cloud") / "point-cloud.ply"
 
 
+def similarity(model_to_world) -> tuple[float, np.ndarray, np.ndarray]:
+    """The placement as size s, rotation R and translation t; refused when it mirrors the model, or shears or
+    stretches it unevenly (then it is no similarity and the cloud would come out distorted)."""
+    M = np.asarray(model_to_world, dtype=float)
+    if M.shape != (4, 4) or not np.allclose(M[3], [0, 0, 0, 1]) or not np.isfinite(M).all():
+        raise RuntimeError("model_to_world is not a 4x4 placement")
+    det = float(np.linalg.det(M[:3, :3]))
+    if det <= 0:
+        raise RuntimeError("model_to_world mirrors the model")
+    s = det ** (1 / 3)
+    R = M[:3, :3] / s
+    if not np.allclose(R.T @ R, np.eye(3), atol=1e-4):
+        raise RuntimeError("model_to_world shears or stretches the model unevenly")
+    return s, R, M[:3, 3]
+
+
 def to_model(pcd: o3d.geometry.PointCloud, model_to_world: np.ndarray) -> o3d.geometry.PointCloud:
     """The cloud in model metres. A placement that changes the size by s is undone for the points; the normals are
     only turned back, so they stay unit length."""
-    M = np.asarray(model_to_world, dtype=float)
-    s = float(np.cbrt(np.linalg.det(M[:3, :3])))
-    if s <= 0:
-        raise RuntimeError("model_to_world mirrors the model")
-    R = M[:3, :3] / s
-    points = (np.asarray(pcd.points) - M[:3, 3]) @ R / s
+    s, R, t = similarity(model_to_world)
+    points = (np.asarray(pcd.points) - t) @ R / s
     moved = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(points))
     if pcd.has_normals():
         normals = np.asarray(pcd.normals) @ R
@@ -38,11 +50,13 @@ def to_model(pcd: o3d.geometry.PointCloud, model_to_world: np.ndarray) -> o3d.ge
 def run(out: Path) -> dict:
     fused = out / "dense" / "fused.ply"
     world = json.loads((out / "ortho" / "facets-world.json").read_text(encoding="utf-8"))
+    M = np.array(world["model_to_world"])
+    similarity(M)  # refused before the dense cloud is read
     pcd = surface.mvs_points(fused)
     if len(pcd.points) == 0:
         raise RuntimeError("the dense cloud has no points left after cleaning")
     surface.orient_to_cameras(pcd, surface.load_poses(out / "poses.json")[::15, :3, 3])
-    cloud = to_model(pcd, np.array(world["model_to_world"]))
+    cloud = to_model(pcd, M)
     target = out / OUT
     target.parent.mkdir(exist_ok=True)
     partial = target.with_name(target.name + ".partial.ply")

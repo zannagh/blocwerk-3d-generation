@@ -241,7 +241,7 @@ def cloud_inputs(ctx: Context):
     return {"version": 1, **viewer_store.digests(ctx.out, CLOUD_SOURCES)}
 
 
-@stage("cloud", applies=lambda ctx: (ctx.out / "dense" / "fused.ply").exists(), inputs=cloud_inputs,
+@stage("cloud", applies=lambda ctx: all((ctx.out / name).exists() for name in CLOUD_SOURCES), inputs=cloud_inputs,
        intact=lambda ctx: viewer_store.filled(ctx.out / cloud.OUT))
 def run_cloud(ctx: Context) -> dict:
     return cloud.run(ctx.out)
