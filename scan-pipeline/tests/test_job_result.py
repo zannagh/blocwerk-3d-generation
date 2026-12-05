@@ -117,3 +117,38 @@ def test_keeps_to_the_servers_limits(tmp_path, monkeypatch, limit, value, words)
     with pytest.raises(result.ResultError, match=words):
         case.build()
     assert not case.dest.exists() and not (tmp_path / "result.zip.part").exists()
+
+
+def row_export(path, document: bytes):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"Id": "f807", "WallId": "e095", "Json": document.decode("utf-8")}), encoding="utf-8")
+    return path
+
+
+def test_placed_with_an_exported_row_of_the_same_model(tmp_path):
+    case = Case(tmp_path)
+    row = row_export(tmp_path / "row" / "model.json", case.model.read_bytes())
+    output(case.out, model=row)  # `place` used the row
+    with pytest.raises(result.ResultError, match="not placed on the job's model"):
+        case.build()
+    doc = result.build(case.out, case.job, case.model, "v", case.dest, placed_with=row)
+    assert server_check(case.dest) == doc
+
+
+def test_placed_with_refuses_another_model_or_file(tmp_path):
+    case = Case(tmp_path)
+    row = row_export(tmp_path / "row" / "model.json", b'{"segments": [1]}')
+    output(case.out, model=row)
+    with pytest.raises(result.ResultError, match="another wall model"):
+        result.build(case.out, case.job, case.model, "v", case.dest, placed_with=row)
+    other = row_export(tmp_path / "other" / "model.json", case.model.read_bytes())
+    with pytest.raises(result.ResultError, match="did not use"):
+        result.build(case.out, case.job, case.model, "v", case.dest, placed_with=other)
+
+
+def test_a_document_is_a_file_or_a_rows_json_field(tmp_path):
+    plain = tmp_path / "plain.json"
+    plain.write_bytes(b'{"segments": []}')
+    assert result.document(plain) == b'{"segments": []}'
+    assert result.document(row_export(tmp_path / "row.json", "{\"name\": \"Dachschräge\"}".encode())) == \
+        "{\"name\": \"Dachschräge\"}".encode()

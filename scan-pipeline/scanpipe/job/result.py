@@ -65,33 +65,53 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def placed_on(out: Path, model: Path, job: fmt.Job):
-    """The output was placed on the job's model: the bundle's model is the job's, and `place` used it."""
+def document(path: Path) -> bytes:
+    """The wall geometry document of a model file: the file itself, or the `Json` field of an exported model row
+    (Id, WallId, Json, ...) as UTF-8."""
+    raw = path.read_bytes()
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return raw
+    return doc["Json"].encode("utf-8") if isinstance(doc, dict) and isinstance(doc.get("Json"), str) else raw
+
+
+def placed_on(out: Path, model: Path, job: fmt.Job, placed_with: Path | None = None):
+    """The output was placed on the job's model: the bundle's model is the job's, and `place` used it, or used
+    `placed_with` (an exported row of the same model) whose document is the bundle model's byte for byte."""
     if not model.is_file() or sha256(model) != job.model_sha256:
         raise ResultError(f"the bundle's {job.model_file} is not the job's model (hash differs)")
     marker = out / ".done" / "place.json"
     used = (json.loads(marker.read_text(encoding="utf-8")).get("inputs") or {}).get("model") \
         if marker.is_file() else None
-    if used != placing.digest(model):
-        raise ResultError("the output was not placed on the job's model: run again from `place`")
+    if placed_with is None:
+        if used != placing.digest(model):
+            raise ResultError("the output was not placed on the job's model: run again from `place`")
+        return
+    if used != placing.digest(placed_with):
+        raise ResultError(f"`place` did not use {placed_with}")
+    if document(placed_with) != document(model):
+        raise ResultError(f"{placed_with} holds another wall model than the job's: run again from `place`")
 
 
-def check(out: Path, job: fmt.Job, names: list[str], model: Path):
+def check(out: Path, job: fmt.Job, names: list[str], model: Path, placed_with: Path | None = None):
     missing = [name for name in required(job) if name not in names]
     if missing:
         raise ResultError(f"the output lacks {', '.join(missing)}")
     poses = json.loads((out / "poses.json").read_text(encoding="utf-8"))
     if not fmt.same_id(poses.get("scanId"), job.scan_id):
         raise ResultError(f"poses.json is of scan {poses.get('scanId')}, the job's is {job.scan_id}")
-    placed_on(out, model, job)
+    placed_on(out, model, job, placed_with)
     if len(names) + 1 > fmt.MAX_ENTRIES:
         raise ResultError(f"{len(names) + 1} entries: the server takes at most {fmt.MAX_ENTRIES}")
 
 
-def build(out: Path, job: fmt.Job, model: Path, pipeline_version: str, dest: Path) -> dict:
-    """Writes the zip to `dest` and returns its result.json. `model` is the bundle's model file."""
+def build(out: Path, job: fmt.Job, model: Path, pipeline_version: str, dest: Path,
+          placed_with: Path | None = None) -> dict:
+    """Writes the zip to `dest` and returns its result.json. `model` is the bundle's model file; `placed_with` the
+    model file `place` used when that was not the bundle's (see placed_on)."""
     names = selected(out, job)
-    check(out, job, names, model)
+    check(out, job, names, model, placed_with)
     files = [{"name": name, "bytes": (out / name).stat().st_size, "sha256": sha256(out / name)} for name in names]
     if sum(f["bytes"] for f in files) > fmt.MAX_UNPACKED:
         raise ResultError(f"the files come to more than the {fmt.MAX_UNPACKED >> 30} GiB the server unpacks")

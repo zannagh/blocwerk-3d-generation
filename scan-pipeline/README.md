@@ -125,7 +125,9 @@ scan-job pack  --bundle <job bundle dir> --work <job dir>
   scan) with done markers, so the job starts at `place`. A stage counts only when the earlier run marked it finished;
   `--trust` takes unmarked ones (a run made by hand, checked) when their files are there and not empty.
   `<out>/adopted.json` lists what was taken. `pack` builds the zip from the output as it is (for a result uploaded by
-  hand).
+  hand). `--placed-with <file>` names the model file `place` used when it was not the bundle's, for example an exported
+  model row (`Id`, `WallId`, `Json`, ...): accepted when it is the file `place` used and its document (the `Json`
+  field) equals the bundle's model byte for byte.
 
 ## Output format (stable)
 
