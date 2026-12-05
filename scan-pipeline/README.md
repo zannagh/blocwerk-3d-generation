@@ -92,6 +92,43 @@ about as accurate as the image outline alone, not better.
 `--patches FILE --scan-id ID` also writes a compact 3D patch per hold (a 2.5 mm height grid inside its outline plus
 20 mm, and a summary: protrusion, volume, size, mean normal, slopes, data coverage).
 
+## Job mode (`scan-job`)
+
+The pipeline as one scan job of the Blocwerk server (the server's side: blocwerk `docs/scan-processing.md`).
+
+```sh
+scan-job run   --bundle <job bundle dir> --scan <scan dir> --work <job dir> --colmap-image colmap/colmap:20261109.9263
+scan-job adopt --bundle <job bundle dir> --work <job dir> --from <earlier out dir> --stages keyframes sfm poses dense surface [--trust]
+scan-job pack  --bundle <job bundle dir> --work <job dir>
+```
+
+- `--bundle`: the unpacked job bundle, `job.json` (`blocwerk-scan-job/1`: ids, the model's id and SHA-256, the photos
+  with their panels, `placeByMarkers`) and the wall's `model.json`. `--scan`: the scan's files as uploaded
+  (`manifest.json` and what it names, the photos included). `--work`: the job's own folder, kept between tries.
+- The run checks first that the model's hash, the scan id and the photos are the job's, and before the first COLMAP
+  stage that runs, that Docker answers and the image is there. It runs every stage except `eval-*`, `facets` and `panels`, with `--wall-model` and the job's
+  photos; the viewer puts each photo on the panel the job gives it.
+- A stopped job goes on at its first unfinished stage. COLMAP's Docker volumes are kept until the job succeeds, and
+  `dense` redoes only missing or broken depth maps (unless `sfm` ran again in this try).
+- `<work>/status.json` says what the run does: `running` with `stage`, `index`, `count`; then `succeeded` (with the
+  zip's file count and size) or `failed` with `reason` and `retryable`, and the stages taken from an earlier run
+  (`adopted`). Not retryable: a refused placement, an `sfm` or `poses` failure that is not a broken tool or machine (too
+  few camera positions), a manifest, model or scan that is not the job's, an output not placed on the job's model or
+  over the server's limits. Retryable: everything else, a missing Docker engine or image (the runner's to fix) and a
+  stop by SIGTERM included.
+- `<work>/result.zip`: `result.json` (`blocwerk-scan-result/1`: ids, model, `pipelineVersion`, every file with its
+  size and SHA-256) first, then `poses.json`, `ortho/facet-*.jpg` and `facets-world.json`, `photos/photos.json` and
+  `<name>.jpg` per job photo, `place/model.json` and `placement.json`, `web/`, `viewer.json` and the files it names,
+  and `cloud/point-cloud.ply`. What goes in is listed in one place, `scanpipe/job/format.py`. The zip is refused when
+  the output was not placed on the job's model or exceeds the server's limits (2 GiB, 6 GiB unpacked, 20 000 entries).
+- `adopt` copies the stages up to `surface` of an earlier run of the same scan (its `poses.json` must name the job's
+  scan) with done markers, so the job starts at `place`. A stage counts only when the earlier run marked it finished;
+  `--trust` takes unmarked ones (a run made by hand, checked) when their files are there and not empty.
+  `<out>/adopted.json` lists what was taken. `pack` builds the zip from the output as it is (for a result uploaded by
+  hand). `--placed-with <file>` names the model file `place` used when it was not the bundle's, for example an exported
+  model row (`Id`, `WallId`, `Json`, ...): accepted when it is the file `place` used and its document (the `Json`
+  field) equals the bundle's model byte for byte.
+
 ## Output format (stable)
 
 - `poses.json`: `{"schema": "blocwerk-poses/1", "scanId", "convention", "distortion": {"model": "radial", "k1", "k2"}, "stats", "frames": [{"frame", "t", "pose" (16, column-major camera-to-world, ARKit camera axes, ARKit world at LiDAR scale), "intrinsics": {"fx", "fy", "cx", "cy"}, "source": "sfm" | "interpolated"}]}`.
