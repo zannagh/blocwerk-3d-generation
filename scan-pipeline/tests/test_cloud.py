@@ -77,24 +77,65 @@ def test_the_file_is_binary_little_endian_with_normals_and_colours(tmp_path):
     assert not list((out / "cloud").glob("*.partial.ply"))
 
 
-def test_a_mirroring_placement_is_refused(tmp_path):
+@pytest.mark.parametrize("change, problem", [
+    ("mirror", "mirrors"),
+    ("stretch one axis", "shears or stretches"),
+    ("shear", "shears or stretches"),
+])
+def test_a_placement_that_is_no_similarity_is_refused_before_the_cloud_is_read(tmp_path, change, problem):
     M = placement()
-    M[:3, 0] *= -1
+    if change == "mirror":
+        M[:3, 0] *= -1
+    elif change == "stretch one axis":
+        M[:3, 0] *= 1.2
+    else:
+        M[0, 1] += 0.3
     out = scan(tmp_path, placement())
     (out / "ortho" / "facets-world.json").write_text(json.dumps({"model_to_world": M.tolist()}), encoding="utf-8")
+    (out / "dense" / "fused.ply").write_bytes(b"not a point cloud")
 
-    with pytest.raises(RuntimeError, match="mirrors"):
+    with pytest.raises(RuntimeError, match=problem):
         cloud.run(out)
 
 
-def test_the_stage_runs_after_ortho_and_only_with_a_dense_cloud(tmp_path):
+def test_the_stage_runs_after_ortho_and_only_with_a_dense_cloud_and_a_placement(tmp_path):
     assert cli.ORDER.index("cloud") == cli.ORDER.index("ortho") + 1
     out = scan(tmp_path, placement())
     ctx = stages.Context(package=None, out=out, wall_model=None, photos=[])
     run = stages.STAGES["cloud"]
 
     assert run.applies(ctx)
-    first = run.inputs(ctx)
-    (out / "dense" / "fused.ply").unlink()
+    (out / "ortho" / "facets-world.json").unlink()
     assert not run.applies(ctx)
-    assert set(first) == {"version", *stages.CLOUD_SOURCES}
+    scan(tmp_path / "again", placement())
+    (tmp_path / "again" / "out" / "dense" / "fused.ply").unlink()
+    assert not run.applies(stages.Context(package=None, out=tmp_path / "again" / "out", wall_model=None, photos=[]))
+
+
+@pytest.mark.parametrize("changed", ["ortho/facets-world.json", "poses.json", "dense/fused.ply"])
+def test_a_changed_input_reruns_the_stage(tmp_path, changed):
+    out = scan(tmp_path, placement())
+    ctx = stages.Context(package=None, out=out, wall_model=None, photos=[])
+    before = stages.STAGES["cloud"].inputs(ctx)
+
+    with open(out / changed, "ab") as handle:
+        handle.write(b" ")
+
+    after = stages.STAGES["cloud"].inputs(ctx)
+    assert set(before) == {"version", *stages.CLOUD_SOURCES}
+    assert after[changed] != before[changed]
+    assert all(after[name] == before[name] for name in before if name != changed)
+
+
+def test_the_stage_counts_as_done_only_while_its_file_is_there_and_not_empty(tmp_path):
+    out = scan(tmp_path, placement())
+    ctx = stages.Context(package=None, out=out, wall_model=None, photos=[])
+    intact = stages.STAGES["cloud"].intact
+
+    assert not intact(ctx)
+    cloud.run(out)
+    assert intact(ctx)
+    (out / cloud.OUT).write_bytes(b"")
+    assert not intact(ctx)
+    (out / cloud.OUT).unlink()
+    assert not intact(ctx)
