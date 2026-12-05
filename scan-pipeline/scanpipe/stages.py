@@ -9,7 +9,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import align, dense, keyframes, ortho, panels, photo_lens, photos, photos_io, report, sfm, surface, viewer, viewer_store
+from . import align, cloud, dense, keyframes, ortho, panels, photo_lens, photos, photos_io, report, sfm, surface, viewer, viewer_store
 from .findfacets import run as findfacets
 from .placing import stage as placing
 from .docker_runner import DockerRunner
@@ -231,6 +231,20 @@ def run_place(ctx: Context) -> dict:
 @stage("ortho", inputs=model_input)
 def run_ortho(ctx: Context) -> dict:
     return ortho.run(ctx.package, ctx.out, ctx.facet_model(), placement=ctx.placement())
+
+
+CLOUD_SOURCES = ("dense/fused.ply", "ortho/facets-world.json", "poses.json")
+
+
+def cloud_inputs(ctx: Context):
+    """The dense cloud, the model's placement and the cameras the normals face; a change rewrites the cloud."""
+    return {"version": 1, **viewer_store.digests(ctx.out, CLOUD_SOURCES)}
+
+
+@stage("cloud", applies=lambda ctx: (ctx.out / "dense" / "fused.ply").exists(), inputs=cloud_inputs,
+       intact=lambda ctx: viewer_store.filled(ctx.out / cloud.OUT))
+def run_cloud(ctx: Context) -> dict:
+    return cloud.run(ctx.out)
 
 
 @stage("photos", applies=lambda ctx: bool(ctx.photos), inputs=photo_inputs)

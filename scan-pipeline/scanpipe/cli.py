@@ -14,7 +14,7 @@ from pathlib import Path
 from . import bench, stages
 from .package import ScanPackage
 
-ORDER = ["keyframes", "sfm", "poses", "eval-poses", "dense", "surface", "eval-surface", "facets", "place", "ortho", "photos",
+ORDER = ["keyframes", "sfm", "poses", "eval-poses", "dense", "surface", "eval-surface", "facets", "place", "ortho", "cloud", "photos",
          "photo-lens", "panels", "report", "viewer"]
 
 
