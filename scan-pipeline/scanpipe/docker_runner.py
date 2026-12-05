@@ -39,6 +39,15 @@ def find_docker() -> str:
     raise SystemExit("[colmap] no docker client reaches an engine; is Docker running? (SCAN_DOCKER names the client)")
 
 
+def check_image(image: str) -> str:
+    """The docker client, after checking that an engine answers and `image` is on this machine (nothing is pulled)."""
+    docker = find_docker()
+    if subprocess.run([docker, "image", "inspect", "--format", "{{.Id}}", image], stdin=subprocess.DEVNULL,
+                      capture_output=True).returncode != 0:
+        raise SystemExit(f"[colmap] the image {image} is not on this machine: docker pull {image}")
+    return docker
+
+
 class DockerRunner:
     gpu = True
 

@@ -98,7 +98,7 @@ def test_tiles_are_rebuilt_only_for_what_they_are_made_from(tmp_path, monkeypatc
         return {}
 
     def entry():
-        return viewer.photo_entry(ctx.out, "a", camera, 0, np.eye(4),
+        return viewer.photo_entry(ctx.out, "a", camera, (0, 0), np.eye(4),
                                   viewer_store.stamps(ctx.out, ctx.wall_model), build)
 
     entry()

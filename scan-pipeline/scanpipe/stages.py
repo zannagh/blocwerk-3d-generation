@@ -34,6 +34,7 @@ class Context:
     place_by_markers: bool = False
     colmap_image: str | None = None  # run COLMAP in this CUDA Docker image on this machine
     resume_dense: bool = False  # keep the job's depth maps of a cut-off run, redo the broken ones
+    photo_panels: dict | None = None  # job mode: photo name -> (col, row) as the job gives them
 
     def dir(self, name: str) -> Path:
         d = self.out / name
@@ -121,8 +122,11 @@ def viewer_inputs(ctx: Context):
     """The cameras and everything the tiles are rendered from."""
     if not ctx.photos or not ctx.facet_model().exists() or not (ctx.out / "surface" / "mesh.ply").exists():
         return None
-    return {**camera_inputs(ctx), "scan": viewer_store.stamps(ctx.out, ctx.facet_model()),
-            "web": viewer_store.digests(ctx.out, viewer_store.WEB)}
+    found = {**camera_inputs(ctx), "scan": viewer_store.stamps(ctx.out, ctx.facet_model()),
+             "web": viewer_store.digests(ctx.out, viewer_store.WEB)}
+    if ctx.photo_panels is not None:
+        found["panels"] = {name: list(cell) for name, cell in sorted(ctx.photo_panels.items())}
+    return found
 
 
 def stage(name: str, applies=lambda ctx: True, inputs=lambda ctx: None, intact=lambda ctx: True):
@@ -270,5 +274,5 @@ def run_report(ctx: Context) -> dict:
 @stage("viewer", applies=lambda ctx: bool(ctx.photos), inputs=viewer_inputs,
        intact=lambda ctx: viewer_store.complete(ctx.out / "viewer"))
 def run_viewer(ctx: Context) -> dict:
-    return viewer.run(ctx.package, ctx.out, ctx.facet_model())
+    return viewer.run(ctx.package, ctx.out, ctx.facet_model(), panels=ctx.photo_panels)
 

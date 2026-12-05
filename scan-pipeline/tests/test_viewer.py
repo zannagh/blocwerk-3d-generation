@@ -165,3 +165,14 @@ def test_a_wall_point_in_viewer_json_lands_on_the_same_spot_of_the_tiles(tmp_pat
         viewer_tiles.write_tiles(fitted, tmp_path / f"x{level}")
         assert np.abs(disc_in_tiles(tmp_path / f"x{level}", level) - want).max() < 0.15, level
     assert (tmp_path / "x4" / "1_0.webp").exists()  # the disc is read across the tile grid
+
+
+def test_a_job_gives_each_photo_its_panel():
+    centres = [np.array((x, 0.0, 0.0)) for x in (2.0, 4.0)]
+    right = np.array((1.0, 0, 0))
+    assert viewer.panels_of(["a", "b"], [type("C", (), {"centre": c}) for c in centres], right,
+                            {"a": (1, 0), "b": (0, -1)}) == [(1, 0), (0, -1)]
+    assert viewer.panels_of(["a", "b"], [type("C", (), {"centre": c}) for c in centres], right, None) == [(0, 0),
+                                                                                                      (1, 0)]
+    with pytest.raises(RuntimeError, match="no panel given"):
+        viewer.panels_of(["a", "b"], [], right, {"a": (0, 0)})

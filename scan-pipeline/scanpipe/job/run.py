@@ -1,0 +1,124 @@
+"""Job mode: one scan job of the Blocwerk server, from its bundle (job.json, model.json) and the scan's files to the
+result zip. Evaluation, `facets` and the virtual `panels` are left out. The work folder keeps the pipeline's output
+(`out/`), so a stopped job goes on at its first unfinished stage; COLMAP's Docker volumes are kept until the job
+succeeds, and a resumed `dense` redoes only missing or broken depth maps.
+
+<work>/status.json says what the run does (for the runner): `running` with the stage, then `succeeded` or `failed`
+with the reason and whether another try may help.
+"""
+
+import hashlib
+import subprocess
+import sys
+import time
+import traceback
+from pathlib import Path
+
+from .. import cli, stages
+from ..docker_runner import check_image
+from ..package import ScanPackage
+from . import format as fmt, result, version
+
+SKIPPED = ("eval-poses", "eval-surface", "facets", "panels")
+STAGES = [name for name in cli.ORDER if name not in SKIPPED]
+REMOTE = ("sfm", "dense", "surface")  # the stages with a Docker volume
+
+
+class Refused(RuntimeError):
+    """The job cannot succeed as it is (bad scan, wrong input): another try would fail the same way."""
+
+
+def status(work: Path, state: str, **fields):
+    fmt.write_json_atomic(work / fmt.STATUS_FILE, {"state": state, "updated": time.time(), **fields})
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def context(job: fmt.Job, bundle: Path, scan: Path, out: Path, colmap_image: str) -> stages.Context:
+    """The pipeline's options for this job; the job's inputs are checked first."""
+    model = bundle / job.model_file
+    if not model.is_file() or sha256(model) != job.model_sha256:
+        raise Refused(f"the bundle's {job.model_file} is not the job's model (hash differs)")
+    package = ScanPackage.open(scan)
+    if not fmt.same_id(package.scan_id, job.scan_id):
+        raise Refused(f"the scan's files are of scan {package.scan_id}, the job's is {job.scan_id}")
+    missing = [p.file for p in job.photos if not (scan / p.file).is_file()]
+    if missing:
+        raise Refused(f"photo(s) missing from the scan: {', '.join(missing)}")
+    ordered = sorted(job.photos, key=lambda p: (p.col, p.row) != (0, 0))  # the centre panel first
+    return stages.Context(package=package, out=out, wall_model=model, colmap_image=colmap_image,
+                          place_by_markers=job.place_by_markers, keep_remote=True, resume_dense=True,
+                          photos=[scan / p.file for p in ordered] or None,
+                          photo_panels={p.name: (p.col, p.row) for p in job.photos} or None)
+
+
+def release_volumes(ctx: stages.Context):
+    """After success the job's Docker volumes go; a failure keeps them for the next try."""
+    for name in REMOTE:
+        try:
+            ctx.mesher(name).cleanup()
+        except (subprocess.CalledProcessError, OSError, SystemExit) as error:
+            print(f"[job] could not remove the {name} volume (remove it by hand): {error}", file=sys.stderr)
+
+
+def reason_of(error: BaseException, out: Path, stage: str | None) -> str:
+    """A line for the wall's admins: the error, and for a failed command the last line of the stage's log."""
+    text = str(error) or type(error).__name__
+    if isinstance(error, subprocess.CalledProcessError) and stage:
+        logs = sorted((out / stage).glob("*.log"), key=lambda p: p.stat().st_mtime)
+        lines = [line for line in logs[-1].read_text(encoding="utf-8", errors="replace").splitlines()
+                 if line.strip()] if logs else []
+        text = f"{Path(str(error.cmd[0])).name} exited with {error.returncode}" + (f": {lines[-1]}" if lines else "")
+    return (f"{stage}: {text}" if stage else text)[:1000]
+
+
+def retryable(error: BaseException) -> bool:
+    if isinstance(error, (Refused, fmt.JobError, result.ResultError)):  # the same inputs would fail the same way
+        return False
+    message = str(error)
+    return not (message.startswith("[place] refused") or "is not on this machine" in message)
+
+
+def execute(job: fmt.Job, bundle: Path, scan: Path, work: Path, colmap_image: str, progress) -> dict:
+    out = work / "out"
+    ctx = context(job, bundle, scan, out, colmap_image)
+    checked = []
+
+    def started(name):
+        if name in REMOTE and not checked:  # only a stage that runs COLMAP needs Docker and the image
+            checked.append(check_image(colmap_image))
+        if name == "sfm":  # a new sparse model: depth maps of an earlier try no longer fit
+            ctx.resume_dense = False
+        progress(name)
+
+    cli.run_stages(ctx, STAGES, on_start=started)
+    progress("pack")
+    doc = result.build(out, job, version.describe(), work / fmt.RESULT_ZIP)
+    release_volumes(ctx)
+    return doc
+
+
+def run(bundle: Path, scan: Path, work: Path, colmap_image: str) -> bool:
+    """Runs the job; True when result.zip is written. status.json says what happened either way."""
+    work.mkdir(parents=True, exist_ok=True)
+    current = {"stage": None}
+
+    def progress(name):
+        current["stage"] = name
+        index = STAGES.index(name) + 1 if name in STAGES else len(STAGES)
+        status(work, "running", stage=name, index=index, count=len(STAGES))
+
+    try:
+        job = fmt.read_job(bundle / fmt.JOB_FILE)
+        status(work, "running", stage="start", index=0, count=len(STAGES), jobId=job.job_id)
+        doc = execute(job, bundle, scan, work, colmap_image, progress)
+    except (Exception, SystemExit) as error:  # every way a stage stops: the runner needs the reason
+        traceback.print_exc()
+        status(work, "failed", stage=current["stage"], reason=reason_of(error, work / "out", current["stage"]),
+               retryable=retryable(error))
+        return False
+    status(work, "succeeded", result=fmt.RESULT_ZIP, files=len(doc["files"]),
+           bytes=(work / fmt.RESULT_ZIP).stat().st_size)
+    return True
