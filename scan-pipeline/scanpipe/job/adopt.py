@@ -42,14 +42,25 @@ def filled(path: Path) -> bool:
     return path.is_file() and path.stat().st_size > 0
 
 
+def remove(path: Path):
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
 def bring(src: Path, dst: Path):
-    if dst.exists():
-        raise AdoptError(f"{dst} is there already: adopt into a fresh job output")
+    """Copies to a temporary name, then renames: an adopt cut short leaves no half file under the real name, and
+    what an earlier cut-short adopt left is replaced."""
+    temp = dst.with_name(dst.name + ".adopting")
+    remove(temp)
+    remove(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
     if src.is_dir():
-        shutil.copytree(src, dst, symlinks=False)
+        shutil.copytree(src, temp, symlinks=False)
     else:
-        shutil.copy2(src, dst)
+        shutil.copy2(src, temp)
+    temp.rename(dst)
 
 
 def same_scan(source: Path, scan_id: str):
@@ -57,7 +68,10 @@ def same_scan(source: Path, scan_id: str):
     poses = source / "poses.json"
     if not poses.is_file():
         raise AdoptError(f"{source} has no poses.json: cannot tell which scan it is of")
-    found = json.loads(poses.read_text(encoding="utf-8")).get("scanId")
+    try:
+        found = json.loads(poses.read_text(encoding="utf-8")).get("scanId")
+    except (ValueError, AttributeError) as error:
+        raise AdoptError(f"{poses} cannot be read: {error}") from error
     if not fmt.same_id(found, scan_id):
         raise AdoptError(f"{source} is of scan {found}, the job's is {scan_id}")
 
@@ -89,6 +103,9 @@ def adopt(source: Path, out: Path, names: list[str], scan_id: str, trust: bool =
     """Brings `names` from `source` into `out`; returns what was brought."""
     source, out = source.resolve(), out.resolve()
     check(source, names, scan_id, trust)
+    there = [name for name in names if (out / ".done" / f"{name}.json").exists()]
+    if there:
+        raise AdoptError(f"{', '.join(there)} is there already: adopt into a fresh job output")
     brought = []
     for name in names:
         for part in ADOPTABLE[name]:

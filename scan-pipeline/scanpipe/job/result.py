@@ -73,7 +73,11 @@ def document(path: Path) -> bytes:
         doc = json.loads(raw)
     except ValueError:
         return raw
-    return doc["Json"].encode("utf-8") if isinstance(doc, dict) and isinstance(doc.get("Json"), str) else raw
+    if not isinstance(doc, dict) or "Json" not in doc:
+        return raw
+    if not isinstance(doc["Json"], str):
+        raise ResultError(f"{path}: its Json field is not a string")
+    return doc["Json"].encode("utf-8")
 
 
 def placed_on(out: Path, model: Path, job: fmt.Job, placed_with: Path | None = None):

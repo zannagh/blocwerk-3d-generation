@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -86,6 +87,32 @@ def test_a_run_without_poses_cannot_say_its_scan(tmp_path):
     (source / "poses.json").unlink()
     with pytest.raises(adopt.AdoptError, match="cannot tell which scan"):
         adopt.adopt(source, tmp_path / "out", FIRST[:2], SCAN)
+
+
+def test_an_unreadable_poses_file_is_refused(tmp_path):
+    source = earlier(tmp_path)
+    (source / "poses.json").write_text("{", encoding="utf-8")
+    with pytest.raises(adopt.AdoptError, match="cannot be read"):
+        adopt.adopt(source, tmp_path / "out", FIRST[:2], SCAN)
+
+
+def test_an_adopt_cut_short_can_be_done_again(tmp_path, monkeypatch):
+    source, out = earlier(tmp_path), tmp_path / "out"
+    real = adopt.shutil.copytree
+
+    def dies(src, dst, *args, **kw):
+        if Path(src).name == "sfm":
+            real(src, dst, *args, **kw)
+            raise OSError("disk full")
+        return real(src, dst, *args, **kw)
+    monkeypatch.setattr(adopt.shutil, "copytree", dies)
+    with pytest.raises(OSError):
+        adopt.adopt(source, out, FIRST, SCAN)
+    assert (out / "keyframes").exists() and (out / "sfm.adopting").exists() and not (out / "sfm").exists()
+    assert not (out / ".done").exists()
+    monkeypatch.setattr(adopt.shutil, "copytree", real)
+    adopt.adopt(source, out, FIRST, SCAN)
+    assert (out / "sfm" / "db.db").exists() and not (out / "sfm.adopting").exists()
 
 
 def test_refuses_what_is_there_already(tmp_path):
