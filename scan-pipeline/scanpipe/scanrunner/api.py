@@ -99,8 +99,8 @@ class Api:
     def progress(self, job_id: str, doc: dict) -> dict:
         return self.call("POST", f"/api/runners/jobs/{job_id}/progress", doc)
 
-    def fail(self, job_id: str, doc: dict):
-        return self.call("POST", f"/api/runners/jobs/{job_id}/fail", doc)
+    def fail(self, job_id: str, doc: dict, timeout: float = TIMEOUT):
+        return self.call("POST", f"/api/runners/jobs/{job_id}/fail", doc, timeout)
 
     def scan_files(self, job_id: str) -> dict:
         return self.call("GET", f"/api/runners/jobs/{job_id}/scan")

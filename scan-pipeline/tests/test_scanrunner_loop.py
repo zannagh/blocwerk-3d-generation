@@ -219,3 +219,27 @@ def test_the_key_is_never_in_an_error(tmp_path):
         runner_api.Api("https://x", "secret-without-prefix")
     assert Path(runner_api.__file__).read_text(encoding="utf-8").count("self.key") == 2
 
+
+
+def test_leftovers_of_a_cut_short_acquire_are_swept(tmp_path):
+    lock = BusyLock(tmp_path / "busy.lock")
+    for name in ("busy.lock.new-999999", "busy.lock.stale-999998", f"busy.lock.new-{os.getpid()}", "other.txt"):
+        (tmp_path / name).write_text("{}", encoding="utf-8")
+    assert sorted(lock.sweep()) == ["busy.lock.new-999999", "busy.lock.stale-999998"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [f"busy.lock.new-{os.getpid()}", "other.txt"]
+
+
+def test_handing_back_on_stop_fits_in_systemds_stop_timeout(setup, monkeypatch):
+    """The stop report against a server that keeps answering 503 with Retry-After: two short tries, one capped wait."""
+    seen = []
+
+    class Api:
+        def fail(self, job, body, timeout):
+            seen.append(timeout)
+            raise runner_api.Transient("503", retry_after=600)
+    waits = []
+    monkeypatch.setattr(threading.Event, "wait", lambda self, seconds=None: waits.append(seconds) or False)
+    job = runner_job.ScanJob(Api(), {"jobId": JOB, "captureId": SCAN}, setup, threading.Event())
+    assert job.stopped() == "stopped"
+    assert seen == [runner_job.STOP_REPORT] * 2 and waits == [runner_job.STOP_WAIT]
+    assert runner_job.GRACE + 2 * runner_job.STOP_REPORT + runner_job.STOP_WAIT < 90

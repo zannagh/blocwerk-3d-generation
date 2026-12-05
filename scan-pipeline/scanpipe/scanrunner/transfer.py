@@ -27,15 +27,18 @@ class Progress:
         return {"stage": self.stage, "fraction": round(min(max(self.fraction, 0.0), 1.0), 3), "detail": self.detail}
 
 
-def retried(action, what: str, stop, tries: int = TRIES):
-    """Runs `action()` until it succeeds; Transient waits with back-off (or Retry-After) and tries again."""
+def retried(action, what: str, stop, tries: int = TRIES, longest: float = 60.0):
+    """Runs `action()` until it succeeds; Transient waits with back-off (or Retry-After, both at most `longest`
+    seconds) and tries again; after the last try it gives up at once."""
     for attempt in range(tries):
         if stop.is_set():
             raise Stopped(f"{what}: stopped")
         try:
             return action()
         except Transient as error:
-            delay = max(error.retry_after or 0, min(60.0, 2 ** attempt) * random.uniform(0.8, 1.2))
+            if attempt == tries - 1:
+                raise Transient(f"{what}: gave up after {tries} tries") from error
+            delay = min(longest, max(error.retry_after or 0, 2 ** attempt * random.uniform(0.8, 1.2)))
             log.warning("%s: %s; again in %.0f s", what, error, delay)
             if stop.wait(delay):
                 raise Stopped(f"{what}: stopped") from error
@@ -45,7 +48,11 @@ def retried(action, what: str, stop, tries: int = TRIES):
 def unpack_bundle(archive: Path, target: Path):
     """job.json and model.json, nothing else, as plain files."""
     target.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(archive) as bundle:
+    try:
+        bundle = zipfile.ZipFile(archive)
+    except zipfile.BadZipFile as error:
+        raise fmt.JobError(f"the job bundle is no zip: {error}") from error
+    with bundle:
         names = [n for n in bundle.namelist() if not n.endswith("/")]
         if sorted(names) != sorted(BUNDLE_NAMES):
             raise fmt.JobError(f"the job bundle holds {names}, not {list(BUNDLE_NAMES)}")
@@ -53,25 +60,41 @@ def unpack_bundle(archive: Path, target: Path):
             (target / name).write_bytes(bundle.read(name))
 
 
+def sized(entry, what: str) -> tuple[int, str]:
+    """(bytes, sha256) of a file the server lists; a listing that does not say both is the server's error."""
+    size = entry.get("bytes", entry.get("bundleBytes")) if isinstance(entry, dict) else None
+    digest = entry.get("sha256", entry.get("bundleSha256")) if isinstance(entry, dict) else None
+    if type(size) is not int or size < 0 or not isinstance(digest, str) or len(digest) != 64:
+        raise fmt.JobError(f"the server lists {what} without a size and SHA-256")
+    return size, digest
+
+
+def listed_files(job_id: str, listing) -> list[tuple[str, str, int, str]]:
+    """(route, name, bytes, sha256) of the manifest and every scan file the listing names."""
+    if not isinstance(listing, dict) or not isinstance(listing.get("files"), list):
+        raise fmt.JobError("the server's scan listing has no file list")
+    manifest = {"bytes": listing.get("manifestBytes"), "sha256": listing.get("manifestSha256")}
+    files = [(f"/api/runners/jobs/{job_id}/scan/manifest", "manifest.json", *sized(manifest, "the manifest"))]
+    for entry in listing["files"]:
+        name = fmt.safe_relative(entry.get("name") if isinstance(entry, dict) else None, "scan file")
+        files.append((f"/api/runners/jobs/{job_id}/scan/files/{quote(name, safe='/')}", name, *sized(entry, name)))
+    return files
+
+
 def bundle(api, claim: dict, work: Path, stop) -> Path:
     """Downloads and unpacks this job's bundle; returns the folder with job.json and model.json."""
     job_id = claim["jobId"]
+    size, digest = sized(claim, "the job bundle")
     archive = work / "bundles" / f"{job_id}.zip"
-    retried(lambda: download.fetch(api, f"/api/runners/jobs/{job_id}/bundle", archive, claim["bundleBytes"],
-                                   claim["bundleSha256"], stop), "bundle", stop)
+    retried(lambda: download.fetch(api, f"/api/runners/jobs/{job_id}/bundle", archive, size, digest, stop),
+            "bundle", stop)
     unpack_bundle(archive, work / "bundle")
     return work / "bundle"
 
 
 def scan_files(api, job_id: str, scan: Path, progress: Progress, stop):
     """manifest.json and every file of the scan into `scan`; files there already and whole are skipped."""
-    listing = retried(lambda: api.scan_files(job_id), "scan listing", stop)
-    files = [(f"/api/runners/jobs/{job_id}/scan/manifest", "manifest.json", listing["manifestBytes"],
-              listing["manifestSha256"])]
-    for entry in listing["files"]:
-        name = fmt.safe_relative(entry["name"], "scan file")
-        files.append((f"/api/runners/jobs/{job_id}/scan/files/{quote(name, safe='/')}", name,
-                      entry["bytes"], entry["sha256"]))
+    files = listed_files(job_id, retried(lambda: api.scan_files(job_id), "scan listing", stop))
     total, done = sum(f[2] for f in files) or 1, 0
     for index, (path, name, size, digest) in enumerate(files, 1):
         progress.detail = f"scan file {index} of {len(files)}"
