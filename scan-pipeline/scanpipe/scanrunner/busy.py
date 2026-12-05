@@ -114,6 +114,18 @@ class BusyLock:
         finally:
             whole.unlink(missing_ok=True)
 
+    def sweep(self) -> list[str]:
+        """Removes what an acquire or a takeover cut short left next to the lock (`.new-<pid>`, `.stale-<pid>`),
+        unless that process still runs (it may be in the middle of one)."""
+        gone = []
+        for kind in ("new", "stale"):
+            for left in self.path.parent.glob(f"{self.path.name}.{kind}-*"):
+                pid = left.name.rsplit("-", 1)[1]
+                if not pid.isdigit() or not alive(int(pid)):
+                    left.unlink(missing_ok=True)
+                    gone.append(left.name)
+        return gone
+
     def release(self):
         doc = self.holder()
         mine = me()

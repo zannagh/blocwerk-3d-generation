@@ -164,3 +164,23 @@ def test_a_part_goes_on_or_starts_over_as_the_server_answers(tmp_path, honour):
     assert not transfer.download.fetch(api, "/x", dest, len(data), sha(data))  # whole: not fetched again
     assert api.asked == [1000]
 
+
+
+@pytest.mark.parametrize("listing, words", [
+    ({"files": "x"}, "has no file list"),
+    ({"files": [{"name": "a"}], "manifestBytes": 2, "manifestSha256": "0" * 64}, "lists a without"),
+])
+def test_a_listing_the_server_got_wrong_is_not_retried(setup, listing, words):
+    fake = state()
+    fake.listing_override = listing
+    assert run_job(fake, setup) == "failed"
+    assert fake.fails[0]["retryable"] is False and words in fake.fails[0]["reason"]
+    assert not (setup.root / f"scan-{SCAN.lower()}").exists()
+
+
+def test_a_runner_bug_is_retried_and_keeps_the_work(setup, monkeypatch):
+    monkeypatch.setattr(runner_job.transfer, "scan_files", lambda *a: {}["missing"])  # a KeyError of our own
+    fake = state()
+    assert run_job(fake, setup) == "failed"
+    assert fake.fails[0]["retryable"] is True and fake.fails[0]["reason"].startswith("runner: ")
+    assert (setup.root / f"scan-{SCAN.lower()}" / "bundle" / "job.json").exists()
