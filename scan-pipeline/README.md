@@ -129,6 +129,39 @@ scan-job pack  --bundle <job bundle dir> --work <job dir>
   model row (`Id`, `WallId`, `Json`, ...): accepted when it is the file `place` used and its document (the `Json`
   field) equals the bundle's model byte for byte.
 
+## Runner (`scan-runner`)
+
+Takes `process-scan` jobs from one or more Blocwerk instances and runs them on this machine with `scan-job`, one at a
+time across all of them. It runs inside the WSL distro on the PC (or on Linux), stdlib only.
+
+```sh
+scan-runner --instance https://blocwerk.app=~/.config/scan-runner/prod.key \
+            --instance https://experimental.blocwerk.app=~/.config/scan-runner/exp.key \
+            --work-root ~/scan-jobs --colmap-image colmap/colmap:20261109.9263 \
+            [--busy-lock /mnt/c/BlocwerkScans/busy.lock] [--once]
+```
+
+- Each `--instance URL=KEYFILE` is an instance and the file with this runner's `bwr_` key there. Keys are read from
+  their files and sent only in the Authorization header, never printed.
+- The instances are asked for a job in turn (round robin: after a job from one, the next one is asked first). One
+  that is down waits on its own back-off (up to 5 min) without holding up the others; one that refuses its key is no
+  longer asked, and when all have, the runner ends with exit code 3.
+- Before each claim: Docker answers, the image is there, and no other live process holds the busy lock. Hello names the
+  capability `process-scan`; a claim of another kind is handed back.
+- One busy lock for all instances: held while any job runs (process, host, instance and job; a lock whose process is
+  gone is taken over), so the machine runs one scan at a time and its idle power-off waits.
+- Per instance and scan a work folder `<work-root>/<instance>/scan-<scan id>`: the bundle (`job.json`, `model.json`
+  only) and every scan file are downloaded into it, each resumed with `Range` after a cut and kept only when size and
+  SHA-256 match; files there already are not fetched again.
+- `scan-job run` as a child process; the heartbeat (every 30 s, at most a third of the lease) reports the transfer, then
+  the pipeline's stage from `status.json` ("ortho", stage 7 of 12).
+- The result zip goes up with `PUT .../result`; busy servers are retried with back-off, a refused zip (413, 415, 422)
+  fails the job without retry. Once delivered, the work folder is removed.
+- A failed pipeline fails the job with the reason and `retryable` from `status.json`. A job the server takes away (404,
+  410) stops the pipeline and reports nothing. SIGTERM or Ctrl-C stops the pipeline and hands the job back
+  (`shutdown`, the number of finished stages as the checkpoint). A PC switched off mid-run: the lease runs out, the
+  runner claims the job again after the restart and `scan-job` goes on from its last finished stage.
+
 ## Output format (stable)
 
 - `poses.json`: `{"schema": "blocwerk-poses/1", "scanId", "convention", "distortion": {"model": "radial", "k1", "k2"}, "stats", "frames": [{"frame", "t", "pose" (16, column-major camera-to-world, ARKit camera axes, ARKit world at LiDAR scale), "intrinsics": {"fx", "fy", "cx", "cy"}, "source": "sfm" | "interpolated"}]}`.
