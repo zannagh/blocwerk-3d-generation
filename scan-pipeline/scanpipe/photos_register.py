@@ -4,8 +4,8 @@
    fundamental-matrix inliers; the best keyframes are kept.
 2. 2D-3D: those keyframes are matched again at half resolution; each keyframe feature's ray (keyframe
    pose and lens) hits the dense mesh, which gives the 3D point for the photo feature.
-3. Pose: PnP with RANSAC from the EXIF focal length, then a robust refinement of pose, focal length
-   and radial k1, k2 on the inliers. Nothing about the markers is used.
+3. Pose: PnP with RANSAC at several starting focal lengths (the EXIF one first; the most inliers win), then a
+   robust refinement of pose, focal length and radial k1, k2 on the inliers. Nothing about the markers is used.
 """
 
 import cv2
@@ -21,6 +21,8 @@ TOP_KEYFRAMES = 12
 RATIO = 0.8
 PNP_PX = 8.0
 MIN_SPREAD = 0.01
+START_F35 = tuple(round(12.0 * 1.15 ** k, 1) for k in range(18))  # 35 mm equivalent, 12 to 129 mm
+EXIF_MARGIN = 1.1  # the EXIF focal length counts as if it had this many times its inliers
 
 
 def sift(grey: np.ndarray, n: int):
@@ -137,25 +139,50 @@ def reprojection(cam: PhotoCamera, uv: np.ndarray, X: np.ndarray) -> np.ndarray:
     return np.hypot(u - uv[:, 0], v - uv[:, 1])
 
 
-def solve_pose(photo: Photo, uv: np.ndarray, X: np.ndarray) -> tuple[PhotoCamera, np.ndarray]:
-    w, h = photo.size
-    f0 = photo.focal_px()
+def pose_at(size: tuple[int, int], f0: float, uv: np.ndarray, X: np.ndarray):
+    """(camera with focal length f0 and no distortion, inliers), or None when PnP finds no pose."""
+    w, h = size
     K = np.array([[f0, 0, w / 2], [0, f0, h / 2], [0, 0, 1]])
     ok, rvec, tvec, inl = cv2.solvePnPRansac(X, uv, K, None, iterationsCount=20000, reprojectionError=PNP_PX,
                                              confidence=0.9999, flags=cv2.SOLVEPNP_SQPNP)
     if not ok or inl is None or len(inl) < 20:
-        raise RuntimeError(f"{photo.name}: PnP failed ({0 if inl is None else len(inl)} inliers)")
+        return None
     cam = PhotoCamera(cv2.Rodrigues(rvec)[0], tvec.ravel(), f0, w / 2, h / 2, 0.0, 0.0, w, h)
-    inliers = inl.ravel()
-    cam = refine(cam, uv[inliers], X[inliers], lens=False)
-    inliers = np.nonzero(reprojection(cam, uv, X) < PNP_PX)[0]
+    cam = refine(cam, uv[inl.ravel()], X[inl.ravel()], lens=False)
+    return cam, np.nonzero(reprojection(cam, uv, X) < PNP_PX)[0]
+
+
+def start_pose(photo: Photo, uv: np.ndarray, X: np.ndarray) -> tuple[PhotoCamera, np.ndarray, str]:
+    """(camera, inliers, where its focal length came from). A photo's EXIF lens can be missing (a re-encoded
+    JPEG) or wrong for the pixels (a cropped photo), and a wrong focal length is not a small error: PnP then
+    moves the camera along its axis to make up for it. So every focal length of START_F35 is tried, the EXIF one
+    first, and the one with the most inliers wins; another must beat the EXIF one by EXIF_MARGIN."""
+    tried = [(photo.f35, "exif")] if photo.f35 else []
+    tried += [(f35, "search") for f35 in START_F35]
+    best, best_n = None, 0
+    for f35, source in tried:
+        found = pose_at(photo.size, photo.focal_px(f35), uv, X)
+        if found is None:
+            continue
+        n = len(found[1]) * (EXIF_MARGIN if source == "exif" else 1.0)
+        if n > best_n:
+            best, best_n = (*found, source), n
+    if best is None:
+        raise RuntimeError(f"{photo.name}: PnP failed at every starting focal length")
+    return best
+
+
+def solve_pose(photo: Photo, uv: np.ndarray, X: np.ndarray) -> tuple[PhotoCamera, np.ndarray, str]:
+    """(camera, inliers, source of the starting focal length): pose first, then the lens."""
+    cam, inliers, source = start_pose(photo, uv, X)
+    f0 = cam.f
     for _ in range(3):  # the lens is refined only while it keeps (or gains) inliers
         trial = refine(cam, uv[inliers], X[inliers])
         kept = np.nonzero(reprojection(trial, uv, X) < PNP_PX)[0]
         if len(kept) < len(inliers) or abs(np.log(trial.f / f0)) > 0.25:
             break
         cam, inliers = trial, kept
-    return cam, inliers
+    return cam, inliers, source
 
 
 def register(photo: Photo, views, scene) -> tuple[PhotoCamera, dict]:
@@ -165,11 +192,11 @@ def register(photo: Photo, views, scene) -> tuple[PhotoCamera, dict]:
     uv, X, used = correspondences(feats, views, scene, picks)
     if len(uv) < 30:
         raise RuntimeError(f"{photo.name}: only {len(uv)} photo-mesh correspondences")
-    cam, inliers = solve_pose(photo, uv, X)
+    cam, inliers, source = solve_pose(photo, uv, X)
     err = reprojection(cam, uv[inliers], X[inliers])
     stats = {"features": int(len(feats[0])), "keyframes_used": used, "correspondences": int(len(uv)),
              "inliers": int(len(inliers)), "reprojection_px_p50_p90": np.percentile(err, [50, 90]).round(2).tolist(),
-             "f_px": round(cam.f, 1), "f_exif_px": round(photo.focal_px(), 1), "k1_k2": [round(cam.k1, 4),
-                                                                                         round(cam.k2, 4)],
+             "f_px": round(cam.f, 1), "f_exif_px": round(photo.focal_px(), 1) if photo.f35 else None,
+             "f_start": source, "k1_k2": [round(cam.k1, 4), round(cam.k2, 4)],
              "centre": cam.centre.round(3).tolist()}
     return cam, stats
