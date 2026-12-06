@@ -4,9 +4,9 @@ Per photo: register it into the scan's world (photos_register.py), check the pos
 (evaluation only), and render the textured surface from the photo's own camera at the photo's
 resolution and focal length, raw and recoloured by the photos (photos_colour.py), next to the photo.
 Writes photos/photos.json (cameras in the scan world, OpenCV axes, x_cam = R X + t, metres),
-photos/<name>.jpg (the photo, orientation applied), <name>-photo.jpg (undistorted to the render's
-pinhole camera), <name>-render.jpg, <name>-render-colour.jpg and <name>-compare.jpg. The panels stage
-then takes colour from the photos and adds one level "photo view" panel per photo.
+photos/<name>.jpg (the photo, orientation applied, with its camera and lens EXIF tags), <name>-photo.jpg
+(undistorted to the render's pinhole camera), <name>-render.jpg, <name>-render-colour.jpg and <name>-compare.jpg.
+The panels stage then takes colour from the photos and adds one level "photo view" panel per photo.
 """
 
 import hashlib
@@ -23,7 +23,7 @@ from .ortho_views import DepthRenders, ImageCache, load_views
 from .panels import render_camera
 from .photo_camera import PhotoCamera
 from .photos_colour import apply_tone, harmonise, match_to_photos
-from .photos_io import list_photos, load_photo, unique_stems
+from .photos_io import list_photos, load_photo, unique_stems, write_jpeg
 from .photos_register import register
 from .photos_render import PhotoLayer, photo_grid, sample_layers, side_by_side, undistorted
 
@@ -131,7 +131,7 @@ def run(package, out: Path, photo_paths: list[Path], ground_truth: Path | None) 
         if photo is None:
             doc["failed"] = {**doc.get("failed", {}), path.stem: stats}
             continue
-        cv2.imwrite(str(d / f"{photo.name}.jpg"), photo.image, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        write_jpeg(d / f"{photo.name}.jpg", photo)
         doc["photos"][photo.name] = {"file": path.name, "camera": cam.to_json(), "stats": stats}
         photos.append((photo, cam, stats))
     if not photos:
