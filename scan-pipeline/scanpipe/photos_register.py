@@ -23,6 +23,7 @@ PNP_PX = 8.0
 MIN_SPREAD = 0.01
 START_F35 = tuple(round(12.0 * 1.15 ** k, 1) for k in range(18))  # 35 mm equivalent, 12 to 129 mm
 EXIF_MARGIN = 1.1  # the EXIF focal length counts as if it had this many times its inliers
+SEARCH_MATCHES = 4000  # correspondences the starting focal lengths are compared on
 
 
 def sift(grey: np.ndarray, n: int):
@@ -159,17 +160,19 @@ def start_pose(photo: Photo, uv: np.ndarray, X: np.ndarray) -> tuple[PhotoCamera
     first, and the one with the most inliers wins; another must beat the EXIF one by EXIF_MARGIN."""
     tried = [(photo.f35, "exif")] if photo.f35 else []
     tried += [(f35, "search") for f35 in START_F35]
+    pick = np.random.default_rng(0).permutation(len(uv))[:SEARCH_MATCHES]  # the search is judged on a sample
     best, best_n = None, 0
     for f35, source in tried:
-        found = pose_at(photo.size, photo.focal_px(f35), uv, X)
+        found = pose_at(photo.size, photo.focal_px(f35), uv[pick], X[pick])
         if found is None:
             continue
         n = len(found[1]) * (EXIF_MARGIN if source == "exif" else 1.0)
         if n > best_n:
-            best, best_n = (*found, source), n
-    if best is None:
+            best, best_n = (f35, source), n
+    found = pose_at(photo.size, photo.focal_px(best[0]), uv, X) if best else None
+    if found is None:
         raise RuntimeError(f"{photo.name}: PnP failed at every starting focal length")
-    return best
+    return (*found, best[1])
 
 
 def solve_pose(photo: Photo, uv: np.ndarray, X: np.ndarray) -> tuple[PhotoCamera, np.ndarray, str]:
