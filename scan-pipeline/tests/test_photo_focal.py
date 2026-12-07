@@ -7,7 +7,7 @@ from scipy.spatial.transform import Rotation
 
 from scanpipe.photo_camera import PhotoCamera
 from scanpipe.photos_io import FULL_FRAME_DIAGONAL_MM, Photo, load_photo, write_jpeg
-from scanpipe.photos_register import solve_pose
+from scanpipe.photos_register import pick_start, solve_pose
 
 W, H = 4032, 3024
 
@@ -45,7 +45,7 @@ def f35_of(f_px: float) -> float:
 def test_without_exif_the_focal_length_is_searched():
     cam = wide_camera()
     uv, X = matches(cam)
-    found, inliers, source = solve_pose(photo(0.0), uv, X)  # 26 mm alone would put the camera metres back
+    found, inliers, source, _ = solve_pose(photo(0.0), uv, X)  # 26 mm alone would put the camera metres back
     assert source == "search"
     assert abs(found.f / cam.f - 1) < 0.02
     assert np.linalg.norm(found.centre - cam.centre) < 0.02
@@ -55,16 +55,43 @@ def test_without_exif_the_focal_length_is_searched():
 def test_a_right_exif_focal_length_is_kept():
     cam = wide_camera()
     uv, X = matches(cam)
-    found, _, source = solve_pose(photo(f35_of(cam.f)), uv, X)
+    found, _, source, _ = solve_pose(photo(f35_of(cam.f)), uv, X)
     assert source == "exif" and abs(found.f / cam.f - 1) < 0.02
 
 
 def test_a_wrong_exif_focal_length_is_overruled():
     cam = wide_camera()
     uv, X = matches(cam)
-    found, _, source = solve_pose(photo(26.0), uv, X)  # a main-lens EXIF for an ultra-wide picture
+    found, _, source, _ = solve_pose(photo(26.0), uv, X)  # a main-lens EXIF for an ultra-wide picture
     assert source == "search"
     assert abs(found.f / cam.f - 1) < 0.02 and np.linalg.norm(found.centre - cam.centre) < 0.02
+
+
+def test_a_near_tie_goes_to_the_middle_start_not_the_shortest():
+    scored = [(12.0, "search", 1000), (13.8, "search", 1005), (15.9, "search", 1010), (18.3, "search", 995),
+              (21.0, "search", 700)]
+    assert pick_start(scored) == (15.9, "search", [12.0, 18.3])
+
+
+def test_a_clear_lead_wins_alone():
+    scored = [(12.0, "search", 900), (13.8, "search", 1000), (15.9, "search", 960)]
+    assert pick_start(scored) == (13.8, "search", [13.8, 13.8])
+
+
+def test_a_tie_with_the_exif_start_keeps_the_exif_one():
+    scored = [(24.0, "exif", 1000 * 1.1), (12.0, "search", 1110), (24.1, "search", 1000), (27.7, "search", 1000)]
+    assert pick_start(scored)[:2] == (24.0, "exif")
+
+
+def test_registration_repeats_exactly_whatever_opencv_drew_before():
+    uv, X = matches(wide_camera())
+    first, inliers, _, tied = solve_pose(photo(0.0), uv, X)
+    cv2.setRNGSeed(12345)
+    cv2.randu(np.zeros((100, 1)), 0, 1)
+    cv2.setRNGSeed(0)  # as register() does per photo
+    again, inliers_again, _, tied_again = solve_pose(photo(0.0), uv, X)
+    assert np.array_equal(first.params(), again.params()) and np.array_equal(inliers, inliers_again)
+    assert tied == tied_again
 
 
 def exif_jpeg(path, orientation: int, focal35: int | None):
