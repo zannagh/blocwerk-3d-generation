@@ -1,0 +1,43 @@
+name: scan-pipeline tests
+
+on:
+  pull_request:
+  push:
+    branches: [experiments, main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # CPU only: no test needs COLMAP, CUDA, Docker or scan data. Self-hosted runners come through the repository
+    # variable RUNS_ON (key "test") like the other private repos; without it the job asks for a hosted runner.
+    runs-on: ${{ (contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON(vars.RUNS_ON || '{}').test || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: scan-pipeline
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System libraries (ffmpeg for the video test, GL for open3d)
+        working-directory: .
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ffmpeg libgl1 libegl1 libgomp1
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          activate-environment: true
+
+      - name: Install
+        run: uv pip install -e ".[test]"
+
+      - name: pytest
+        run: python -m pytest -q --durations=15
