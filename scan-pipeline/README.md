@@ -38,6 +38,17 @@ All ssh/scp calls share one ControlMaster connection (`~/.ssh/scanpipe-%C`); set
 `SCAN_PC_IDENTITY_AGENT` to the SSH agent socket when the key lives in an agent, and `SCAN_PC_HOST`
 when the host alias is not `pc`.
 
+## Tests
+
+```sh
+VIRTUAL_ENV=venv uv pip install -e ".[test]"
+venv/bin/python -m pytest
+```
+
+The tests need no GPU, COLMAP, Docker or scan data (the video test is skipped without `ffmpeg`).
+CI runs them on every pull request and on pushes to `experiments` and `main`
+(`.github/workflows/scan-pipeline-tests.yml`).
+
 ## Stages
 
 | Stage | Where | What |
