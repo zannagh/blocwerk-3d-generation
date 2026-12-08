@@ -7,7 +7,8 @@ from scipy.spatial.transform import Rotation
 
 from scanpipe.photo_camera import PhotoCamera
 from scanpipe.photos_io import FULL_FRAME_DIAGONAL_MM, Photo, load_photo, write_jpeg
-from scanpipe.photos_register import pick_start, solve_pose
+from scanpipe import photos_register
+from scanpipe.photos_register import pick_start, search_starts, solve_pose
 
 W, H = 4032, 3024
 
@@ -70,12 +71,23 @@ def test_a_wrong_exif_focal_length_is_overruled():
 def test_a_near_tie_goes_to_the_middle_start_not_the_shortest():
     scored = [(12.0, "search", 1000), (13.8, "search", 1005), (15.9, "search", 1010), (18.3, "search", 995),
               (21.0, "search", 700)]
-    assert pick_start(scored) == (15.9, "search", [12.0, 18.3])
+    assert pick_start(scored) == (15.9, "search", [12.0, 13.8, 15.9, 18.3])
 
 
 def test_a_clear_lead_wins_alone():
     scored = [(12.0, "search", 900), (13.8, "search", 1000), (15.9, "search", 960)]
-    assert pick_start(scored) == (13.8, "search", [13.8, 13.8])
+    assert pick_start(scored) == (13.8, "search", [13.8])
+
+
+def test_a_few_inliers_apart_is_a_tie_even_below_two_percent():
+    scored = [(12.0, "search", 50), (13.8, "search", 52), (15.9, "search", 49), (18.3, "search", 40)]
+    assert pick_start(scored) == (13.8, "search", [12.0, 13.8, 15.9])
+
+
+def test_tied_starts_that_are_not_neighbours_are_all_reported_and_the_longest_run_decides():
+    scored = [(12.0, "search", 1000), (13.8, "search", 1000), (15.9, "search", 900), (18.3, "search", 1000),
+              (21.0, "search", 500), (24.2, "search", 0)]
+    assert pick_start(scored) == (13.8, "search", [12.0, 13.8, 18.3])
 
 
 def test_a_tie_with_the_exif_start_keeps_the_exif_one():
@@ -83,15 +95,17 @@ def test_a_tie_with_the_exif_start_keeps_the_exif_one():
     assert pick_start(scored)[:2] == (24.0, "exif")
 
 
-def test_registration_repeats_exactly_whatever_opencv_drew_before():
-    uv, X = matches(wide_camera())
-    first, inliers, _, tied = solve_pose(photo(0.0), uv, X)
-    cv2.setRNGSeed(12345)
-    cv2.randu(np.zeros((100, 1)), 0, 1)
-    cv2.setRNGSeed(0)  # as register() does per photo
-    again, inliers_again, _, tied_again = solve_pose(photo(0.0), uv, X)
-    assert np.array_equal(first.params(), again.params()) and np.array_equal(inliers, inliers_again)
-    assert tied == tied_again
+def test_a_search_start_needs_about_twelve_percent_over_the_exif_one():
+    assert pick_start([(24.0, "exif", 1000 * 1.1), (13.8, "search", 1120)])[1] == "exif"
+    assert pick_start([(24.0, "exif", 1000 * 1.1), (13.8, "search", 1125)])[1] == "search"
+
+
+def test_the_seed_draws_the_search_sample(monkeypatch):
+    monkeypatch.setattr(photos_register, "START_F35", (12.0, 13.8, 15.9))  # three starts show it, faster
+    uv, X = matches(wide_camera(), n=6000)  # more than the sample, so the seed picks which matches it holds
+    first = search_starts(photo(0.0), uv, X, seed=0)
+    assert search_starts(photo(0.0), uv, X, seed=0) == first
+    assert search_starts(photo(0.0), uv, X, seed=1) != first
 
 
 def exif_jpeg(path, orientation: int, focal35: int | None):
