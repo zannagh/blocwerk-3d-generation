@@ -14,6 +14,9 @@ dependencies = [
   "pillow-heif",  # HEIC photos on Windows and Linux
 ]
 
+[project.optional-dependencies]
+test = ["pytest"]
+
 [project.scripts]
 scan-process = "scanpipe.cli:main"
 scan-holds = "scanpipe.holds.refine:main"
@@ -26,3 +29,6 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["scanpipe*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
