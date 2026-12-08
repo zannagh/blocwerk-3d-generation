@@ -4,8 +4,12 @@
    fundamental-matrix inliers; the best keyframes are kept.
 2. 2D-3D: those keyframes are matched again at half resolution; each keyframe feature's ray (keyframe
    pose and lens) hits the dense mesh, which gives the 3D point for the photo feature.
-3. Pose: PnP with RANSAC at several starting focal lengths (the EXIF one first; the most inliers win), then a
-   robust refinement of pose, focal length and radial k1, k2 on the inliers. Nothing about the markers is used.
+3. Pose: PnP with RANSAC at several starting focal lengths (the EXIF one first; the most inliers win, a near tie
+   goes to the EXIF one or the middle of the tied starts), then a robust refinement of pose, focal length and
+   radial k1, k2 on the inliers. Nothing about the markers is used.
+
+The only random draw is the sample the starts are compared on, from `seed`: a run repeats exactly. OpenCV's
+RANSAC (solvePnPRansac, USAC) seeds its own generator on every call, so OpenCV's global RNG plays no part.
 """
 
 import cv2
@@ -24,6 +28,9 @@ MIN_SPREAD = 0.01
 START_F35 = tuple(round(12.0 * 1.15 ** k, 1) for k in range(18))  # 35 mm equivalent, 12 to 129 mm
 EXIF_MARGIN = 1.1  # the EXIF focal length counts as if it had this many times its inliers
 SEARCH_MATCHES = 4000  # correspondences the starting focal lengths are compared on
+TIE_SHARE, TIE_INLIERS = 0.02, 3  # starts within max(2 % of the most inliers, 3 inliers) of the most are a tie
+PNP_ITERATIONS = 20000  # RANSAC iterations for the chosen start
+SEARCH_ITERATIONS = 5000  # per start while comparing: a far-off focal length keeps few inliers and used them all
 
 
 def sift(grey: np.ndarray, n: int):
@@ -140,11 +147,11 @@ def reprojection(cam: PhotoCamera, uv: np.ndarray, X: np.ndarray) -> np.ndarray:
     return np.hypot(u - uv[:, 0], v - uv[:, 1])
 
 
-def pose_at(size: tuple[int, int], f0: float, uv: np.ndarray, X: np.ndarray):
+def pose_at(size: tuple[int, int], f0: float, uv: np.ndarray, X: np.ndarray, iterations: int = PNP_ITERATIONS):
     """(camera with focal length f0 and no distortion, inliers), or None when PnP finds no pose."""
     w, h = size
     K = np.array([[f0, 0, w / 2], [0, f0, h / 2], [0, 0, 1]])
-    ok, rvec, tvec, inl = cv2.solvePnPRansac(X, uv, K, None, iterationsCount=20000, reprojectionError=PNP_PX,
+    ok, rvec, tvec, inl = cv2.solvePnPRansac(X, uv, K, None, iterationsCount=iterations, reprojectionError=PNP_PX,
                                              confidence=0.9999, flags=cv2.SOLVEPNP_SQPNP)
     if not ok or inl is None or len(inl) < 20:
         return None
@@ -153,31 +160,70 @@ def pose_at(size: tuple[int, int], f0: float, uv: np.ndarray, X: np.ndarray):
     return cam, np.nonzero(reprojection(cam, uv, X) < PNP_PX)[0]
 
 
-def start_pose(photo: Photo, uv: np.ndarray, X: np.ndarray) -> tuple[PhotoCamera, np.ndarray, str]:
-    """(camera, inliers, where its focal length came from). A photo's EXIF lens can be missing (a re-encoded
-    JPEG) or wrong for the pixels (a cropped photo), and a wrong focal length is not a small error: PnP then
-    moves the camera along its axis to make up for it. So every focal length of START_F35 is tried, the EXIF one
-    first, and the one with the most inliers wins; another must beat the EXIF one by EXIF_MARGIN."""
+def tied_starts(scored: list[tuple[float, str, float]]) -> list[bool]:
+    """Per start (sorted by f35): within max(TIE_SHARE of the most inliers, TIE_INLIERS) of the most."""
+    best = max(n for _, _, n in scored)
+    return [best - n <= max(TIE_SHARE * best, TIE_INLIERS) for _, _, n in scored]
+
+
+def pick_start(scored: list[tuple[float, str, float]]) -> tuple[float, str, list[float]]:
+    """(f35, source, every tied f35) from (f35, source, weighted inliers) per start, 0 inliers where PnP failed.
+    On a wall seen nearly straight on, focal length and distance trade off and many starts keep about as many
+    inliers, so near ties (tied_starts) are not settled by which was tried first (that was the shortest). A tie goes
+    to the EXIF start if it is among them. With the EXIF start's weight of EXIF_MARGIN, a search start then needs
+    about 1.1 / 0.98 = 12 % more inliers than the EXIF one to win. Otherwise the tie goes to the middle of the tied
+    starts (the longer of the two middle ones for an even count). When the tied starts are not neighbours by focal
+    length, the longest run of neighbours counts (on equal length the one with the most inliers); the returned list
+    still names every tied start."""
+    ranked = sorted(scored, key=lambda s: s[0])
+    tied = tied_starts(ranked)
+    exif = [s for s, t in zip(ranked, tied) if t and s[1] == "exif"]
+    runs, run = [], []
+    for s, t in zip(ranked, tied):
+        if t:
+            run.append(s)
+        elif run:
+            runs.append(run)
+            run = []
+    runs += [run] if run else []
+    longest = max(runs, key=lambda r: (len(r), max(n for _, _, n in r)))
+    f35, source, _ = exif[0] if exif else longest[len(longest) // 2]
+    return f35, source, [round(s[0], 1) for s, t in zip(ranked, tied) if t]
+
+
+def search_starts(photo: Photo, uv: np.ndarray, X: np.ndarray, seed: int) -> list[tuple[float, str, float]]:
+    """(f35, source, weighted inliers) per starting focal length, compared on a sample of SEARCH_MATCHES drawn
+    with `seed`; 0 where PnP found no pose."""
     tried = [(photo.f35, "exif")] if photo.f35 else []
     tried += [(f35, "search") for f35 in START_F35]
-    pick = np.random.default_rng(0).permutation(len(uv))[:SEARCH_MATCHES]  # the search is judged on a sample
-    best, best_n = None, 0
+    pick = np.random.default_rng(seed).permutation(len(uv))[:SEARCH_MATCHES]
+    scored = []
     for f35, source in tried:
-        found = pose_at(photo.size, photo.focal_px(f35), uv[pick], X[pick])
-        if found is None:
-            continue
-        n = len(found[1]) * (EXIF_MARGIN if source == "exif" else 1.0)
-        if n > best_n:
-            best, best_n = (f35, source), n
-    found = pose_at(photo.size, photo.focal_px(best[0]), uv, X) if best else None
-    if found is None:
+        found = pose_at(photo.size, photo.focal_px(f35), uv[pick], X[pick], SEARCH_ITERATIONS)
+        n = len(found[1]) * (EXIF_MARGIN if source == "exif" else 1.0) if found else 0.0
+        scored.append((f35, source, n))
+    return scored
+
+
+def start_pose(photo: Photo, uv: np.ndarray, X: np.ndarray, seed: int = 0):
+    """(camera, inliers, where its focal length came from, tied f35). A photo's EXIF lens can be missing (a
+    re-encoded JPEG) or wrong for the pixels (a cropped photo), and a wrong focal length is not a small error: PnP
+    then moves the camera along its axis to make up for it. So every focal length of START_F35 is tried, the EXIF
+    one first, and pick_start chooses; the EXIF one counts EXIF_MARGIN times its inliers."""
+    scored = search_starts(photo, uv, X, seed)
+    if not any(n for _, _, n in scored):
         raise RuntimeError(f"{photo.name}: PnP failed at every starting focal length")
-    return (*found, best[1])
+    f35, source, tied = pick_start(scored)
+    found = pose_at(photo.size, photo.focal_px(f35), uv, X)
+    if found is None:
+        raise RuntimeError(f"{photo.name}: PnP failed at the chosen starting focal length {f35} mm")
+    return (*found, source, tied)
 
 
-def solve_pose(photo: Photo, uv: np.ndarray, X: np.ndarray) -> tuple[PhotoCamera, np.ndarray, str]:
-    """(camera, inliers, source of the starting focal length): pose first, then the lens."""
-    cam, inliers, source = start_pose(photo, uv, X)
+def solve_pose(photo: Photo, uv: np.ndarray, X: np.ndarray,
+               seed: int = 0) -> tuple[PhotoCamera, np.ndarray, str, list[float]]:
+    """(camera, inliers, source of the starting focal length, tied f35): pose first, then the lens."""
+    cam, inliers, source, tied = start_pose(photo, uv, X, seed)
     f0 = cam.f
     for _ in range(3):  # the lens is refined only while it keeps (or gains) inliers
         trial = refine(cam, uv[inliers], X[inliers])
@@ -185,21 +231,21 @@ def solve_pose(photo: Photo, uv: np.ndarray, X: np.ndarray) -> tuple[PhotoCamera
         if len(kept) < len(inliers) or abs(np.log(trial.f / f0)) > 0.25:
             break
         cam, inliers = trial, kept
-    return cam, inliers, source
+    return cam, inliers, source, tied
 
 
-def register(photo: Photo, views, scene) -> tuple[PhotoCamera, dict]:
+def register(photo: Photo, views, scene, seed: int = 0) -> tuple[PhotoCamera, dict]:
     grey = cv2.cvtColor(photo.image, cv2.COLOR_BGR2GRAY)
     feats = sift(grey, 24000)
     picks = retrieve(feats, views)
     uv, X, used = correspondences(feats, views, scene, picks)
     if len(uv) < 30:
         raise RuntimeError(f"{photo.name}: only {len(uv)} photo-mesh correspondences")
-    cam, inliers, source = solve_pose(photo, uv, X)
+    cam, inliers, source, tied = solve_pose(photo, uv, X, seed)
     err = reprojection(cam, uv[inliers], X[inliers])
     stats = {"features": int(len(feats[0])), "keyframes_used": used, "correspondences": int(len(uv)),
              "inliers": int(len(inliers)), "reprojection_px_p50_p90": np.percentile(err, [50, 90]).round(2).tolist(),
              "f_px": round(cam.f, 1), "f_exif_px": round(photo.focal_px(), 1) if photo.f35 else None,
-             "f_start": source, "k1_k2": [round(cam.k1, 4), round(cam.k2, 4)],
+             "f_start": source, "f_start_tied_f35": tied, "k1_k2": [round(cam.k1, 4), round(cam.k2, 4)],
              "centre": cam.centre.round(3).tolist()}
     return cam, stats
