@@ -24,7 +24,7 @@ from ..facets import facets_of
 from ..findfacets import planes
 from ..findfacets.run import sample
 from ..package import ScanPackage
-from ..placing import hold_fit, icp, known_holds, marker_fit
+from ..placing import hold_fit, known_holds, marker_fit, start
 from ..placing.reference import CLOUD_CELL
 from ..placing.refusal import PlacementRefused
 from ..placing.run import dense_sample
@@ -55,9 +55,10 @@ def scan_corners(out: Path, doc: dict) -> dict:
 def icp_starts(out: Path, doc: dict, manifest: dict, points, normals) -> tuple[np.ndarray, np.ndarray, dict]:
     facets = facets_of(doc)
     mesh = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
-    rigid, numbers = facet_fit.fit(facets, mesh, manifest, np.load(out / "keyframe-poses.npz")["c2w"])
-    p, n = facet_fit.model_cloud(facets, 0.02)
-    return rigid, icp.match(p, n, points, normals, rigid), numbers
+    rigid, numbers = start.rigid_or_refused(facet_fit.fit, facets, mesh, manifest,
+                                            np.load(out / "keyframe-poses.npz")["c2w"])
+    sized, checked = start.checked(rigid, numbers, facets, points, normals)
+    return rigid, sized, checked
 
 
 def by_holds(doc, holds, scan, start) -> tuple[np.ndarray | None, dict]:

@@ -35,14 +35,28 @@ def step(x, q, m, w, scale: bool = True) -> np.ndarray:
     return S
 
 
-def match(p, n, target, target_normals, M: np.ndarray) -> np.ndarray:
-    """M refined so that the points p lie on the target surface; M unchanged where too little meets."""
+MIN_PAIRS = 100
+
+
+def w_of(d, reach):
+    return (1 - (d / reach) ** 2) ** 2
+
+
+def match(p, n, target, target_normals, M: np.ndarray, stats: dict | None = None) -> np.ndarray:
+    """M refined so that the points p lie on the target surface; M unchanged where too little meets. `stats`, when
+    given, gets `steps` (taken) and `stopped` (True when a round found under MIN_PAIRS pairs and the rest was skipped)."""
     tree = cKDTree(target)
+    if stats is not None:
+        stats.update(steps=0, stopped=False)
     for reach in REACH:
         for _ in range(ROUNDS):
             x, d, j, ok = pairs(p, n, tree, target_normals, M, reach)
-            if ok.sum() < 100:
+            if ok.sum() < MIN_PAIRS:
+                if stats is not None:
+                    stats.update(stopped=True, pairs_when_stopped=int(ok.sum()), reach_when_stopped=reach)
                 return M
-            w = (1 - (d[ok] / reach) ** 2) ** 2
+            if stats is not None:
+                stats["steps"] += 1
+            w = w_of(d[ok], reach)
             M = step(x[ok], target[j[ok]], target_normals[j[ok]], w) @ M
     return M

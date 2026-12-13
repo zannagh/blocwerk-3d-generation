@@ -23,7 +23,7 @@ import open3d as o3d
 from .. import facet_fit
 from ..facets import facets_of
 from ..findfacets import planes
-from ..placing import hold_fit, icp, known_holds, marker_fit
+from ..placing import hold_fit, known_holds, marker_fit, start
 from ..placing.reference import CLOUD_CELL
 from ..placing.refusal import PlacementRefused
 from ..placing.similarity import apply, parts
@@ -66,9 +66,9 @@ def starts(doc, points, normals, c2w, thin_p, thin_n) -> tuple[np.ndarray, np.nd
     rng = np.random.default_rng(0)
     pick = rng.choice(len(points), min(START_POINTS, len(points)), replace=False)
     target = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(points[pick]))
-    rigid, numbers = facet_fit.fit_cloud(facets, target, {}, c2w)
-    p, n = facet_fit.model_cloud(facets, 0.02)
-    return rigid, icp.match(p, n, thin_p, thin_n, rigid), numbers
+    rigid, numbers = start.rigid_or_refused(facet_fit.fit_cloud, facets, target, {}, c2w)
+    sized, checked = start.checked(rigid, numbers, facets, thin_p, thin_n)
+    return rigid, sized, checked
 
 
 def by_holds(doc, holds, scan, start) -> tuple[np.ndarray | None, dict]:

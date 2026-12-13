@@ -61,7 +61,8 @@ def coarse(points: np.ndarray, target: np.ndarray, level: np.ndarray, floor_y: f
 
 
 def fit(facets: list[Facet], mesh: o3d.geometry.TriangleMesh, manifest: dict, c2w: np.ndarray):
-    """4x4 rigid model-to-world and stats."""
+    """4x4 rigid model-to-world and stats. The mesh is sampled the same way on every call."""
+    o3d.utility.random.seed(0)
     return fit_cloud(facets, mesh.sample_points_uniformly(400000), manifest, c2w)
 
 

@@ -46,11 +46,6 @@ class FoundHolds:
     area: np.ndarray
 
 
-def known_on_facets(known: KnownHolds, facets: list[Facet]) -> np.ndarray:
-    ids = {f.fid for f in facets}
-    return np.array([f in ids for f in known.facet], bool)
-
-
 def find_holds(facets, used: set[str], scan: Scan, M0) -> FoundHolds:
     """Holds in the scan's relief on the facets that have known holds, as world points on the wall behind them."""
     model = apply(inverse(M0), scan.dense)
@@ -114,11 +109,17 @@ def matched(facets, kf, P, found: FoundHolds, pairs) -> hold_refine.Holds:
                              np.array([x.v for x in f]).reshape(-1, 3))
 
 
+def slid(M0, offset) -> np.ndarray:
+    """The start moved by the slide: known positions now meet the found ones. The pose before any refit."""
+    M = M0.copy()
+    M[:3, 3] += M0[:3, :3] @ offset
+    return M
+
+
 def align(facets, known, kf, P, found, surface, M0, offset, scale=True) -> tuple[np.ndarray, np.ndarray]:
     """(placement, final pairs): pair after the slide, refit, and pair again."""
     pairs = pair_all(facets, known, kf, P, found, M0, offset, FIRST_GATE)
-    M = M0.copy()
-    M[:3, 3] += M0[:3, :3] @ offset  # the slide as a start: known positions now meet the found ones
+    M = slid(M0, offset)
     for _ in range(REPAIRS):
         if len(pairs) < 3:
             break
@@ -133,8 +134,10 @@ def spread_m(X) -> list[float]:
     return (np.linalg.svd(X - X.mean(0), compute_uv=False)[:2] / np.sqrt(len(X))).round(2).tolist()
 
 
-def judge(M, M0, surface, holds, on_main, numbers, scale=True) -> dict:
-    e = np.linalg.norm(hold_refine.left_out(M, surface, holds, scale), axis=1) * 1000
+def judge(M, M0, cold, surface, holds, on_main, numbers, scale=True) -> dict:
+    """Own numbers: left-out errors from folds that start cold (`cold`, the pose before any refit), the fit's
+    residuals, the spread of the matched holds, and the size the holds alone would give."""
+    e = np.linalg.norm(hold_refine.left_out(cold, surface, holds, scale), axis=1) * 1000
     r = np.linalg.norm(hold_refine.in_plane(holds, M), axis=1) * 1000
     main_e = e[on_main] if on_main.any() else np.array([999.0])
     moved = np.linalg.norm(apply(M, holds.P) - apply(M0, holds.P), axis=1) * 1000 if len(holds) else np.zeros(1)
@@ -143,6 +146,11 @@ def judge(M, M0, surface, holds, on_main, numbers, scale=True) -> dict:
                     "fit_in_plane_mm_p50_p90": np.percentile(r, [50, 90]).round(1).tolist() if len(r) else [],
                     "main_spread_m": spread_m(holds.P[on_main]), "scale": round(parts(M)[0], 5),
                     "moved_from_icp_start_mm_p50_max": [round(float(np.median(moved)), 1), round(float(moved.max()), 1)]})
+    if not scale:  # reported only: holds paired under a wrong size cannot show it (scan 3: a start at 1.0 refits to
+        # 0.99823, 0.18 % off, while its sheets were 29 mm off); the size is guarded on the ICP side (start.py)
+        free = parts(hold_refine.refine(M, surface, holds, scale=True))[0]
+        numbers.update({"scale_holds_free": round(free, 5),
+                        "scale_holds_vs_kept_pct": round(abs(free / parts(M)[0] - 1) * 100, 3)})
     return numbers
 
 
@@ -180,12 +188,13 @@ def fit(doc: dict, known: KnownHolds, scan: Scan, M0: np.ndarray, scale: bool = 
     surface = hold_refine.Surface(*model_cloud(facets, MODEL_STEP), scan.points, scan.normals)
     offset = main_slide(facets, main, kf, P, found, M0, numbers)
     M, pairs = align(facets, known, kf, P, found, surface, M0, offset, scale)
+    cold = slid(M0, offset)
     on_main = on_main_known[pairs[:, 0]]
     numbers.update({"holds_matched": int(len(pairs)), "main_holds_matched": int(on_main.sum()),
                     "main_matched_share": round(float(on_main.sum() / max(on_main_known.sum(), 1)), 3),
                     "holds_matched_per_facet": {f.fid: int((kf[pairs[:, 0]] == k).sum()) for k, f in enumerate(facets)}})
     require([(len(pairs) >= MIN_MATCHED, f"only {len(pairs)} holds found again in the scan (limit {MIN_MATCHED})")],
             numbers)
-    judge(M, M0, surface, matched(facets, kf, P, found, pairs), on_main, numbers, scale)
+    judge(M, M0, cold, surface, matched(facets, kf, P, found, pairs), on_main, numbers, scale)
     decide(numbers)
     return M, numbers

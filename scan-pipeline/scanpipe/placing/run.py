@@ -13,7 +13,7 @@ from ..evaluation import markers as detection
 from ..facets import facets_of
 from ..findfacets import planes
 from ..findfacets.run import load_surfaces, sample
-from . import gravity, hold_fit, icp, known_holds, marker_fit, scan_match
+from . import gravity, hold_fit, known_holds, marker_fit, scan_match, start
 from .reference import CLOUD_CELL, Reference
 from .refusal import PlacementRefused, require
 from .surface_check import plane_checks, plane_numbers
@@ -74,13 +74,14 @@ def dense_sample(out: Path) -> np.ndarray:
 
 
 def icp_start(out: Path, doc: dict, manifest: dict, points, normals) -> tuple[np.ndarray, dict]:
-    """The facets placed on the surface without markers: rigid ICP from a coarse search, then ICP with the size free.
-    Planes and angles come out right; along a wide flat wall it can slide by centimetres."""
+    """The facets placed on the surface without markers: rigid ICP from a coarse search, then ICP with the size free
+    (start.py: refused when either fails). Planes, angles and size come out right; along a wide flat wall it can slide
+    by centimetres."""
     facets = facets_of(doc)
     mesh = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
-    M, numbers = facet_fit.fit(facets, mesh, manifest, np.load(out / "keyframe-poses.npz")["c2w"])
-    p, n = facet_fit.model_cloud(facets, 0.02)
-    return icp.match(p, n, points, normals, M), {f"start_{k}": v for k, v in numbers.items()}
+    rigid, numbers = start.rigid_or_refused(facet_fit.fit, facets, mesh, manifest,
+                                            np.load(out / "keyframe-poses.npz")["c2w"])
+    return start.checked(rigid, numbers, facets, points, normals)
 
 
 def by_holds(out: Path, wall_model: Path, known: Path, manifest: dict) -> dict:

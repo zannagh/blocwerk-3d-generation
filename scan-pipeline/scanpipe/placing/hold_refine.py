@@ -86,12 +86,13 @@ def refine(M: np.ndarray, surface: Surface, holds: Holds, rounds: int = ROUNDS, 
 
 
 def left_out(M: np.ndarray, surface: Surface, holds: Holds, scale: bool = True) -> np.ndarray:
-    """(n, 2) in-plane error of every hold under a fit, started at M, that did not use it (FOLDS groups)."""
+    """(n, 2) in-plane error of every hold under a fit that did not use it (FOLDS groups). Each fold starts at M, which
+    should be the pose before any refit: a fold started at the final fit would keep what the left-out holds pulled."""
     out = np.zeros((len(holds), 2))
     order = np.random.default_rng(0).permutation(len(holds))
     for k in range(FOLDS):
         test = np.zeros(len(holds), bool)
         test[order[k::FOLDS]] = True
-        Mk = refine(M, surface, holds.take(~test), rounds=4, scale=scale)
+        Mk = refine(M, surface, holds.take(~test), scale=scale)
         out[test] = in_plane(holds.take(test), Mk)
     return out

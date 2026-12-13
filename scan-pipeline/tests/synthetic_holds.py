@@ -1,4 +1,5 @@
-"""A made-up wall model with known holds, and a scan of it with hold relief: 45 degree main wall, kickboard, side wall.
+"""A made-up wall model with known holds, and a scan of it with hold relief: 45 degree main wall, kickboard, side wall
+and the closing wall opposite it (the two pin the size).
 
 Model frame: x right, y into the wall, z up; millimetres in the document, metres elsewhere. Holds are domes.
 """
@@ -14,8 +15,9 @@ FACETS = [
     {"id": "0", "origin": [0, 0, 400], "u": [1, 0, 0], "v": [0, -S45, S45], "extentMm": [0, 5000, 0, 3500]},
     {"id": "1", "origin": [0, 0, 0], "u": [0, 1, 0], "v": [0, 0, 1], "extentMm": [-2500, 0, 0, 3000]},
     {"id": "3", "origin": [0, 0, 0], "u": [1, 0, 0], "v": [0, 0, 1], "extentMm": [0, 5000, 0, 400]},
+    {"id": "7", "origin": [5000, 0, 0], "u": [0, -1, 0], "v": [0, 0, 1], "extentMm": [0, 2500, 0, 3000]},  # faces the side
 ]
-COUNTS = {"0": 110, "1": 22, "3": 8}
+COUNTS = {"0": 110, "1": 22, "3": 8, "7": 14}
 GRID = 0.005
 MARGIN, APART = 0.15, 0.17
 
@@ -62,11 +64,11 @@ def surface(facet, domes, rng, noise=0.0015) -> np.ndarray:
     return facet.point(A.ravel(), B.ravel()) + (H.ravel() + rng.normal(0, noise, H.size))[:, None] * facet.n
 
 
-def scan(T: np.ndarray, wall: dict, seed=1):
-    """(dense points, thinned points, their normals) of the wall placed in the room by T."""
+def scan(T: np.ndarray, wall: dict, seed=1, unseen=()):
+    """(dense points, thinned points, their normals) of the wall placed in the room by T; `unseen` facets left out."""
     rng = np.random.default_rng(seed)
     pts, nrm = [], []
-    for f in facets_of(document()):
+    for f in [f for f in facets_of(document()) if f.fid not in unseen]:
         p = surface(f, wall[f.fid], rng)
         pts.append(p)
         nrm.append(np.repeat(f.n[None], len(p), 0))
