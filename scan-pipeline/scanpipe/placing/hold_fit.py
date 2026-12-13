@@ -20,7 +20,9 @@ from .similarity import apply, inverse, parts, scale_check
 
 MIN_KNOWN, MIN_KNOWN_MAIN = 12, 8  # holds with a facet position the wall must have
 MIN_MATCHED, MIN_MATCHED_MAIN = 12, 8  # holds found again in the scan
-MIN_MATCHED_SHARE = 0.30  # of the main wall's known holds
+MIN_MATCHED_SHARE = 0.10  # of the main wall's known holds. A reset wall matches by chance: 53 holds per m^2 (The
+# Attic) in a 12 mm gate give 2.4 %; scan 3 matched 19 % (the relief shows about 2/3 of the holds, positions scatter
+# about 10 mm)
 MIN_VOTES, MIN_LEAD = 6.0, 1.5  # support of the main wall's slide, and its lead over another slide
 MEDIAN_MM, P90_MM = 8.0, 15.0  # left-out holds in plane on the main wall: the marker fit's limits
 MIN_SPREAD_M = 0.5

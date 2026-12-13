@@ -85,3 +85,10 @@ def table(rows: dict) -> str:
         line("all sheets 3D p50 / p90 / max (mm)", lambda r: " / ".join(map(str, r["sheets"]["all_3d_mm_p50_p90_max"]))),
         line("passes the marker limits (8 / 15 mm)", lambda r: "yes" if r["sheets"]["passes_marker_limits"] else "no"),
     ]) + "\n"
+
+
+def corners_placed(doc: dict, M, leave_out=()) -> dict:
+    """{(sheet id, corner): scan world point} where placement M puts the model's sheet corners: with the stored marker
+    placement as M, the reference that sheet numbers are taken against when no detections are at hand."""
+    return {(m["id"], c): apply(M, np.array(x, float) / 1000) for m in doc.get("markers", [])
+            if m["id"] not in set(leave_out) for c, x in enumerate(m["cornersWorldMm"])}

@@ -50,3 +50,12 @@ def test_the_hold_export_reads_the_servers_columns(tmp_path):
     assert holds.ids == ["h1", "h3"] and holds.skipped == 1 and holds.generation == 8
     assert list(holds.facet) == ["0", "5a"] and np.allclose(holds.size[0, 0], 0.06)
     assert json.loads(out.read_text())["schema"] == known_holds.SCHEMA
+
+
+def test_sheet_corners_from_a_placement_leave_out_the_sheets_the_marker_fit_left_out():
+    doc = with_sheets()
+    M = np.eye(4)
+    M[:3, 3] = [1, 2, 3]
+    corners = placement_metrics.corners_placed(doc, M, leave_out=[3, 7])
+    assert {k[0] for k in corners} == set(range(20)) - {3, 7} and len(corners) == 18 * 4
+    assert np.allclose(corners[(0, 3)], np.array(doc["markers"][0]["cornersWorldMm"][3]) / 1000 + [1, 2, 3])

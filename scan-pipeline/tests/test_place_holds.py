@@ -121,3 +121,16 @@ def test_known_holds_skip_entries_without_a_position():
     assert list(holds.on("5")) == [1]
     assert np.allclose(holds.ab[0], [0.1, 0.2]) and np.isnan(holds.size[0]).all()
     assert np.allclose(holds.size[1], [0.06, 0.04])
+
+
+def test_touching_holds_on_a_crowded_wall_are_found_one_by_one():
+    """Holds every 11 cm, so most touch their neighbours, on a noisy surface: each is still found on its own."""
+    rng = np.random.default_rng(4)
+    a, b = np.meshgrid(np.arange(0.3, 4.7, 0.11), np.arange(0.3, 3.2, 0.11))
+    domes = np.c_[a.ravel() + rng.normal(0, 0.01, a.size), b.ravel() + rng.normal(0, 0.01, a.size),
+                  rng.uniform(0.045, 0.065, a.size), rng.uniform(0.02, 0.05, a.size)]
+    points = sh.surface(MAIN, domes, rng, noise=0.003)
+    found = hold_relief.find(points, MAIN)
+    pairs = hold_match.pairs(domes[:, :2], found.ab, 0.01)
+    assert len(pairs) >= 0.9 * len(domes)
+    assert np.median(np.linalg.norm(domes[pairs[:, 0], :2] - found.ab[pairs[:, 1]], axis=1)) < 0.003
