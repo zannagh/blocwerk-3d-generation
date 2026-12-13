@@ -108,7 +108,7 @@ def run(args) -> dict:
     scan = hold_fit.Scan(dense, thin_p, thin_n)
     placements = {"markers (stored)": M_mark, "rigid ICP": rigid, "sized ICP": sized}
     fits = {}
-    for name, start in (("holds", sized), ("holds from rigid", rigid)):
+    for name, start in (("holds", sized), ("holds from the unchecked rigid start (size 1.0)", rigid)):
         M, fits[name] = by_holds(doc, holds, scan, start)
         if M is not None:
             placements[name] = M
