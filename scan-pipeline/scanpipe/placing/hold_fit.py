@@ -114,7 +114,7 @@ def matched(facets, kf, P, found: FoundHolds, pairs) -> hold_refine.Holds:
                              np.array([x.v for x in f]).reshape(-1, 3))
 
 
-def align(facets, known, kf, P, found, surface, M0, offset) -> tuple[np.ndarray, np.ndarray]:
+def align(facets, known, kf, P, found, surface, M0, offset, scale=True) -> tuple[np.ndarray, np.ndarray]:
     """(placement, final pairs): pair after the slide, refit, and pair again."""
     pairs = pair_all(facets, known, kf, P, found, M0, offset, FIRST_GATE)
     M = M0.copy()
@@ -122,7 +122,7 @@ def align(facets, known, kf, P, found, surface, M0, offset) -> tuple[np.ndarray,
     for _ in range(REPAIRS):
         if len(pairs) < 3:
             break
-        M = hold_refine.refine(M, surface, matched(facets, kf, P, found, pairs))
+        M = hold_refine.refine(M, surface, matched(facets, kf, P, found, pairs), scale=scale)
         pairs = pair_all(facets, known, kf, P, found, M, np.zeros(3), GATE)
     return M, pairs
 
@@ -133,8 +133,8 @@ def spread_m(X) -> list[float]:
     return (np.linalg.svd(X - X.mean(0), compute_uv=False)[:2] / np.sqrt(len(X))).round(2).tolist()
 
 
-def judge(M, M0, surface, holds, on_main, numbers) -> dict:
-    e = np.linalg.norm(hold_refine.left_out(M, surface, holds), axis=1) * 1000
+def judge(M, M0, surface, holds, on_main, numbers, scale=True) -> dict:
+    e = np.linalg.norm(hold_refine.left_out(M, surface, holds, scale), axis=1) * 1000
     r = np.linalg.norm(hold_refine.in_plane(holds, M), axis=1) * 1000
     main_e = e[on_main] if on_main.any() else np.array([999.0])
     moved = np.linalg.norm(apply(M, holds.P) - apply(M0, holds.P), axis=1) * 1000 if len(holds) else np.zeros(1)
@@ -160,8 +160,12 @@ def decide(n: dict):
              (p90 <= P90_MM, f"one in ten left-out holds misses by over {p90} mm (limit {P90_MM:.0f})")], n)
 
 
-def fit(doc: dict, known: KnownHolds, scan: Scan, M0: np.ndarray) -> tuple[np.ndarray, dict]:
-    """(model metres to scan world, numbers), or PlacementRefused. M0: the facets' ICP placement."""
+def fit(doc: dict, known: KnownHolds, scan: Scan, M0: np.ndarray, scale: bool = False) -> tuple[np.ndarray, dict]:
+    """(model metres to scan world, numbers), or PlacementRefused. M0: the facets' ICP placement with its size.
+
+    The size stays M0's unless `scale`: the holds then fix position and turn only. On scan 3 the size-free ICP had the
+    markers' size to 0.003 %, while holds pulled it 0.2 % off (their stored positions carry a few mm of offset that
+    varies over the wall), which alone took the main wall's sheets from 5.7 / 9.1 mm to 10.7 / 13.9 mm (p50 / p90)."""
     facets = facets_of(doc)
     main, _ = main_facets(doc)
     kf, P = known_points(known, facets)
@@ -175,13 +179,13 @@ def fit(doc: dict, known: KnownHolds, scan: Scan, M0: np.ndarray) -> tuple[np.nd
     found = find_holds(facets, {facets[k].fid for k in kf[kf >= 0]}, scan, M0)
     surface = hold_refine.Surface(*model_cloud(facets, MODEL_STEP), scan.points, scan.normals)
     offset = main_slide(facets, main, kf, P, found, M0, numbers)
-    M, pairs = align(facets, known, kf, P, found, surface, M0, offset)
+    M, pairs = align(facets, known, kf, P, found, surface, M0, offset, scale)
     on_main = on_main_known[pairs[:, 0]]
     numbers.update({"holds_matched": int(len(pairs)), "main_holds_matched": int(on_main.sum()),
                     "main_matched_share": round(float(on_main.sum() / max(on_main_known.sum(), 1)), 3),
                     "holds_matched_per_facet": {f.fid: int((kf[pairs[:, 0]] == k).sum()) for k, f in enumerate(facets)}})
     require([(len(pairs) >= MIN_MATCHED, f"only {len(pairs)} holds found again in the scan (limit {MIN_MATCHED})")],
             numbers)
-    judge(M, M0, surface, matched(facets, kf, P, found, pairs), on_main, numbers)
+    judge(M, M0, surface, matched(facets, kf, P, found, pairs), on_main, numbers, scale)
     decide(numbers)
     return M, numbers

@@ -20,14 +20,15 @@ def pairs(p, n, tree, tn, M, reach):
     return x, d, j, ok
 
 
-def step(x, q, m, w) -> np.ndarray:
-    """The small similarity that brings x closer to the planes (q, m)."""
+def step(x, q, m, w, scale: bool = True) -> np.ndarray:
+    """The small similarity that brings x closer to the planes (q, m); a rigid one when not `scale`."""
     o = x.mean(0)
     y = x - o
-    J = np.c_[np.cross(y, m), m, np.einsum("ij,ij->i", y, m)]
+    J = np.c_[np.cross(y, m), m, np.einsum("ij,ij->i", y, m)][:, :7 if scale else 6]
     r = np.einsum("ij,ij->i", x - q, m)
     A = (J * w[:, None]).T @ J
-    g = np.linalg.solve(A + 1e-9 * np.eye(7), -(J * w[:, None]).T @ r)
+    g = np.linalg.solve(A + 1e-9 * np.eye(J.shape[1]), -(J * w[:, None]).T @ r)
+    g = np.r_[g, 0.0] if not scale else g
     S = np.eye(4)
     S[:3, :3] = Rotation.from_rotvec(g[:3]).as_matrix() * (1 + g[6])
     S[:3, 3] = o + g[3:6] - S[:3, :3] @ o

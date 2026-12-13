@@ -72,25 +72,26 @@ def hold_rows(holds: Holds, M):
     return np.r_[x, x], np.r_[holds.Q, holds.Q], np.r_[axes[0], axes[1]], np.r_[w, w]
 
 
-def refine(M: np.ndarray, surface: Surface, holds: Holds, rounds: int = ROUNDS) -> np.ndarray:
-    """M moved so that both the facets and the holds fit; unchanged where too little meets."""
+def refine(M: np.ndarray, surface: Surface, holds: Holds, rounds: int = ROUNDS, scale: bool = True) -> np.ndarray:
+    """M moved so that both the facets and the holds fit; unchanged where too little meets. Not `scale`: M's size
+    stays as it is."""
     for reach in REACH:
         for _ in range(rounds):
             xs, qs, ms, ws = plane_rows(surface, M, reach)
             if len(xs) < 100 or len(holds) < 3:
                 return M
             xh, qh, mh, wh = hold_rows(holds, M)
-            M = icp.step(np.r_[xs, xh], np.r_[qs, qh], np.r_[ms, mh], np.r_[ws, wh]) @ M
+            M = icp.step(np.r_[xs, xh], np.r_[qs, qh], np.r_[ms, mh], np.r_[ws, wh], scale) @ M
     return M
 
 
-def left_out(M: np.ndarray, surface: Surface, holds: Holds) -> np.ndarray:
+def left_out(M: np.ndarray, surface: Surface, holds: Holds, scale: bool = True) -> np.ndarray:
     """(n, 2) in-plane error of every hold under a fit, started at M, that did not use it (FOLDS groups)."""
     out = np.zeros((len(holds), 2))
     order = np.random.default_rng(0).permutation(len(holds))
     for k in range(FOLDS):
         test = np.zeros(len(holds), bool)
         test[order[k::FOLDS]] = True
-        Mk = refine(M, surface, holds.take(~test), rounds=4)
+        Mk = refine(M, surface, holds.take(~test), rounds=4, scale=scale)
         out[test] = in_plane(holds.take(test), Mk)
     return out

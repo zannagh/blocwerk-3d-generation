@@ -2,8 +2,10 @@
 facet's millimetres (a along u, b along v, from the facet's origin), with its size when measured.
 
 File (`--place-by-holds`, and what job mode writes from job.json's `holds`):
-`{"schema": "blocwerk-known-holds/1", "generation": 8, "items": [{"id", "facet", "aMm", "bMm", "widthMm", "heightMm"}]}`.
-Entries without a facet or a position are left out (counted in `skipped`); width and height may be null.
+`{"schema": "blocwerk-known-holds/1", "generation": 8, "items": [{"id", "facet", "aMm", "bMm", "widthMm", "heightMm"}],
+"offsetsMm": {"0": [-3.3, 7.0]}}`. Entries without a facet or a position are left out (counted in `skipped`); width and
+height may be null. `offsetsMm` (optional) is the wall's calibration: per facet, how far the scan finds the holds from
+their stored positions (hold_calibration.py); it is added to every position on that facet.
 """
 
 import json
@@ -23,6 +25,7 @@ class KnownHolds:
     size: np.ndarray  # (n, 2) width along u, height along v, metres; nan when not measured
     generation: int | None = None
     skipped: int = 0
+    offsets: dict | None = None  # facet -> (da, db) metres added to the stored positions
 
     def __len__(self) -> int:
         return len(self.ids)
@@ -55,15 +58,30 @@ def parse(doc: dict) -> KnownHolds:
         size.append(tuple(np.nan if number(item.get(k)) is None else number(item.get(k)) / 1000
                           for k in ("widthMm", "heightMm")))
     generation = doc.get("generation")
-    return KnownHolds(ids, np.array(facet, dtype=object), np.array(ab, float).reshape(-1, 2),
-                      np.array(size, float).reshape(-1, 2), generation if isinstance(generation, int) else None,
-                      skipped)
+    offsets = offsets_of(doc.get("offsetsMm"))
+    ab = np.array(ab, float).reshape(-1, 2)
+    for k, f in enumerate(facet):
+        ab[k] += offsets.get(f, (0.0, 0.0))
+    return KnownHolds(ids, np.array(facet, dtype=object), ab, np.array(size, float).reshape(-1, 2),
+                      generation if isinstance(generation, int) else None, skipped, offsets or None)
+
+
+def offsets_of(value) -> dict:
+    """{facet: (da, db) in metres} from `offsetsMm`; anything malformed is refused."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or not all(isinstance(v, list) and len(v) == 2 and all(number(x) is not None
+                                                                                        for x in v)
+                                              for v in value.values()):
+        raise ValueError("known holds: offsetsMm must map a facet to [a, b] in mm")
+    return {str(k): (v[0] / 1000, v[1] / 1000) for k, v in value.items()}
 
 
 def load(path: Path) -> KnownHolds:
     return parse(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
-def document(items: list[dict], generation: int | None) -> dict:
+def document(items: list[dict], generation: int | None, offsets_mm: dict | None = None) -> dict:
     """The file `--place-by-holds` reads."""
-    return {"schema": SCHEMA, "generation": generation, "items": items}
+    doc = {"schema": SCHEMA, "generation": generation, "items": items}
+    return {**doc, "offsetsMm": offsets_mm} if offsets_mm else doc

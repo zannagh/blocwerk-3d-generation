@@ -63,7 +63,7 @@ def holds_file(job: fmt.Job, work: Path) -> Path:
     """job.json's holds as the `place` stage reads them (none sent: an empty list, which `place` refuses)."""
     holds = job.holds or {}
     path = work / fmt.KNOWN_HOLDS_FILE
-    doc = known_holds.document(holds.get("items") or [], holds.get("generation"))
+    doc = known_holds.document(holds.get("items") or [], holds.get("generation"), holds.get("offsetsMm"))
     if not path.exists() or json.loads(path.read_text(encoding="utf-8")) != doc:  # unchanged: `place` is not rerun
         fmt.write_json_atomic(path, doc)
     return path

@@ -134,3 +134,23 @@ def test_touching_holds_on_a_crowded_wall_are_found_one_by_one():
     pairs = hold_match.pairs(domes[:, :2], found.ab, 0.01)
     assert len(pairs) >= 0.9 * len(domes)
     assert np.median(np.linalg.norm(domes[pairs[:, 0], :2] - found.ab[pairs[:, 1]], axis=1)) < 0.003
+
+
+def test_the_size_stays_the_starts_unless_freed(wall, scanned):
+    start = slid(T)
+    start[:3, :3] *= 1.002  # the ICP's size, a little off
+    kept, _ = place(scanned, sh.known(wall), start)
+    assert parts(kept)[0] == pytest.approx(parts(start)[0], abs=1e-9)
+    freed, _ = hold_fit.fit(sh.document(), known_holds.parse(sh.known(wall)), scanned, start, scale=True)
+    assert parts(freed)[0] == pytest.approx(0.995, abs=1e-3)
+
+
+def test_a_rigid_step_keeps_the_size():
+    from scanpipe.placing import icp
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(200, 3))
+    m = rng.normal(size=(200, 3))
+    m /= np.linalg.norm(m, axis=1, keepdims=True)
+    S = icp.step(x, 1.01 * x + 0.002, m, np.ones(200), scale=False)
+    assert parts(S)[0] == pytest.approx(1.0, abs=1e-12)
+    assert parts(icp.step(x, 1.01 * x, m, np.ones(200)))[0] == pytest.approx(1.01, abs=1e-3)
