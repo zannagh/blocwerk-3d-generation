@@ -1,4 +1,5 @@
-"""scan-process <package-dir> --out <dir> [--gpu-pc | --colmap-image image] [--wall-model model.json [--place-by-markers]]
+"""scan-process <package-dir> --out <dir> [--gpu-pc | --colmap-image image]
+    [--wall-model model.json [--place-by-markers | --place-by-holds holds.json]]
     [--reference first-scan/facets] [--ground-truth dir] [--photos ...]
 
 Runs the stages in order. Each stage writes <out>/<stage>/ and, when it finished, a marker
@@ -31,6 +32,9 @@ def parse(argv=None):
                    "(size adjusted); a doubtful match stops the run")
     p.add_argument("--place-by-markers", action="store_true", help="place --wall-model by its marker sheets in this "
                    "scan (size adjusted, angles from the phone's up); a doubtful fit stops the run")
+    p.add_argument("--place-by-holds", type=Path, metavar="HOLDS_JSON", help="place --wall-model by these known holds "
+                   "(blocwerk-known-holds/1) found again in the scan's relief (size adjusted, angles from the phone's "
+                   "up); a doubtful fit stops the run")
     p.add_argument("--ground-truth", type=Path, help="Attic model dir (model.json, splat) for evaluation only")
     p.add_argument("--photos", type=Path, nargs="+", help="still photos of the wall (files or folders; HEIC, JPEG):"
                    " registered, used as colour reference and as photo-view panels")
@@ -48,6 +52,8 @@ def parse(argv=None):
         p.error("--gpu-pc and --colmap-image are two places to run COLMAP: give one")
     if args.place_by_markers and not args.wall_model:
         p.error("--place-by-markers needs --wall-model (the marker model to place)")
+    if args.place_by_holds and (not args.wall_model or args.place_by_markers):
+        p.error("--place-by-holds needs --wall-model and is another way than --place-by-markers: give one")
     if args.reference and args.wall_model:
         p.error("--reference places this scan's own surfaces on the first scan's: leave out --wall-model")
     return args
@@ -67,6 +73,7 @@ def main(argv=None):
     ctx = stages.Context(package=package, out=out, gpu_pc=args.gpu_pc, wall_model=args.wall_model,
                          ground_truth=args.ground_truth, keep_remote=args.keep_remote, remove_floor=args.remove_floor, photos=args.photos,
                          reference=args.reference, place_by_markers=args.place_by_markers,
+                         known_holds=args.place_by_holds,
                          colmap_image=args.colmap_image, resume_dense=args.resume_dense)
     todo = [args.only] if args.only else ORDER[ORDER.index(args.start):] if args.start else ORDER
     run_stages(ctx, todo, forced=bool(args.start or args.only))

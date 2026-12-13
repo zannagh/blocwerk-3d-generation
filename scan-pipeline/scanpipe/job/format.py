@@ -17,6 +17,8 @@ JOB_FILE = "job.json"
 RESULT_FILE = "result.json"
 RESULT_ZIP = "result.zip"
 STATUS_FILE = "status.json"
+KNOWN_HOLDS_FILE = "known-holds.json"  # in the work folder: job.json's holds for the `place` stage
+PLACEMENTS = ("markers", "holds", "auto")
 
 # What the zip carries, as (folder, glob) relative to the pipeline's output: what the server's import reads.
 # photos/<name>.jpg is added per photo of job.json (the other photo files are review pictures).
@@ -67,6 +69,28 @@ class Job:
     requested_at: str | None = None
     photos: list[JobPhoto] = field(default_factory=list)
     place_by_markers: bool = True
+    placement: str = "markers"  # markers | holds | auto (markers when the wall has them on and the model has sheets)
+    wall_markers: bool = True  # the wall's marker setting
+    holds: dict | None = None  # {"generation", "items": [{"id", "facet", "aMm", "bMm", "widthMm", "heightMm"}]}
+
+
+def placement_of(options: dict) -> str:
+    """The placement mode; a job.json from before the mode keeps its placeByMarkers (false: none, as then)."""
+    mode = options.get("placement")
+    if mode is None:
+        return "markers" if bool(options.get("placeByMarkers", True)) else "none"
+    if mode not in PLACEMENTS:
+        raise JobError(f"job.json options.placement is {mode!r}, not one of {', '.join(PLACEMENTS)}")
+    return mode
+
+
+def holds_of(doc: dict) -> dict | None:
+    holds = doc.get("holds")
+    if holds is None:
+        return None
+    if not isinstance(holds, dict) or not isinstance(holds.get("items"), list):
+        raise JobError("job.json holds needs an items list")
+    return holds
 
 
 def safe_relative(value, what: str) -> str:
@@ -114,7 +138,8 @@ def read_job(path: Path) -> Job:
                requested_by=text(doc, "requestedBy"), model_id=text(model, "id"), model_sha256=text(model, "sha256"),
                model_file=safe_relative(model.get("file", "model.json"), "model file"),
                requested_at=doc.get("requestedAt"), photos=photos,
-               place_by_markers=bool(options.get("placeByMarkers", True)))
+               place_by_markers=bool(options.get("placeByMarkers", True)), placement=placement_of(options),
+               wall_markers=bool(options.get("wallMarkers", True)), holds=holds_of(doc))
 
 
 def same_id(a, b) -> bool:
