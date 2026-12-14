@@ -6,15 +6,20 @@ from pathlib import Path
 
 import numpy as np
 
+import open3d as o3d
+
+from .. import facet_fit
 from ..evaluation import markers as detection
+from ..facets import facets_of
 from ..findfacets import planes
 from ..findfacets.run import load_surfaces, sample
-from . import gravity, marker_fit, scan_match
+from . import gravity, hold_fit, known_holds, marker_fit, scan_match, start
 from .reference import CLOUD_CELL, Reference
 from .refusal import PlacementRefused, require
 from .surface_check import plane_checks, plane_numbers
 
 DETECTIONS = "marker-detections.pkl"  # made again on every placement: keyframes may have changed
+RELIEF_SAMPLES = 3_000_000  # surface points for the holds' relief: about 5 mm apart on a room-sized mesh
 
 
 def angles_from_phone(d: Path, wall_model: Path, M: np.ndarray) -> dict:
@@ -59,6 +64,41 @@ def by_markers(out: Path, wall_model: Path) -> dict:
         on_scanned_surface(marker_fit.main_facet(doc), M, planes.thin(*sample(out), CLOUD_CELL)[0], numbers)
         return M, {**numbers, "lean_deg_markers_then_phone": angles_from_phone(d, wall_model, M)}
     return finish(d, "markers", fit)
+
+
+def dense_sample(out: Path) -> np.ndarray:
+    """Many points of the scan's surface mesh, the same ones on every call: enough to see a hold's relief."""
+    mesh = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
+    o3d.utility.random.seed(0)
+    return np.asarray(mesh.sample_points_uniformly(RELIEF_SAMPLES).points)
+
+
+def icp_start(out: Path, doc: dict, manifest: dict, points, normals) -> tuple[np.ndarray, dict]:
+    """The facets placed on the surface without markers: rigid ICP from a coarse search, then ICP with the size free
+    (start.py: refused when either fails). Planes, angles and size come out right; along a wide flat wall it can slide
+    by centimetres."""
+    facets = facets_of(doc)
+    mesh = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
+    rigid, numbers = start.rigid_or_refused(facet_fit.fit, facets, mesh, manifest,
+                                            np.load(out / "keyframe-poses.npz")["c2w"])
+    return start.checked(rigid, numbers, facets, points, normals)
+
+
+def by_holds(out: Path, wall_model: Path, known: Path, manifest: dict) -> dict:
+    """The holds in the scan's relief against the wall's known holds, from the facets' ICP placement."""
+    d = out / "place"
+    d.mkdir(exist_ok=True)
+
+    def fit():
+        doc = marker_fit.load_document(wall_model)
+        holds = known_holds.load(known)
+        points, normals = planes.thin(*sample(out), CLOUD_CELL)
+        M0, start = icp_start(out, doc, manifest, points, normals)
+        M, numbers = hold_fit.fit(doc, holds, hold_fit.Scan(dense_sample(out), points, normals), M0)
+        numbers.update(start)
+        on_scanned_surface(marker_fit.main_facet(doc), M, points, numbers)
+        return M, {**numbers, "lean_deg_markers_then_phone": angles_from_phone(d, wall_model, M)}
+    return finish(d, "holds", fit)
 
 
 def by_reference(out: Path, reference: Path, surfaces) -> dict:

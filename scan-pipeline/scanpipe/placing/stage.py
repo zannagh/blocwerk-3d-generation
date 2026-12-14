@@ -20,24 +20,28 @@ def digest(*files: Path) -> str:
     return h.hexdigest()[:16]
 
 
-def inputs(out: Path, reference: Path | None, wall_model: Path | None, by_markers: bool) -> dict | None:
-    """A changed reference, model, camera poses or found surfaces reruns `place`; None: nothing to place."""
+def inputs(out: Path, reference: Path | None, wall_model: Path | None, by_markers: bool,
+           known: Path | None = None) -> dict | None:
+    """A changed reference, model, known holds, camera poses or found surfaces reruns `place`; None: nothing to place.
+    By markers wins over by holds when both are asked for."""
     scan = digest(out / "poses.json", out / "facets" / "surfaces.npz")
     if reference:
         return {"by": "reference scan", "reference": digest(reference / "model.json", reference / "cloud.npz"),
                 "scan": scan}
     if by_markers and wall_model:
         return {"by": "markers", "model": digest(wall_model), "scan": scan}
+    if known and wall_model:
+        return {"by": "holds", "model": digest(wall_model), "holds": digest(known), "scan": scan}
     return None
 
 
 def placed(out: Path, reference: Path | None) -> tuple[Path, Path] | None:
-    """(the placed model, its placement) when `place` placed one: the marker model with the phone's angles, or the
-    first scan's model; None otherwise."""
+    """(the placed model, its placement) when `place` placed one: the wall model with the phone's angles (placed by
+    markers or by holds), or the first scan's model; None otherwise."""
     placement = out / "place" / "placement.json"
     if not placement.exists():
         return None
-    if json.loads(placement.read_text(encoding="utf-8"))["method"] == "markers":
+    if json.loads(placement.read_text(encoding="utf-8"))["method"] in ("markers", "holds"):
         return out / "place" / "model.json", placement
     return (reference / "model.json", placement) if reference else None
 
@@ -61,10 +65,11 @@ def used_by(out: Path) -> list[str]:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
 
 
-def place(out: Path, reference: Path | None, wall_model: Path | None, by_markers: bool) -> dict:
-    """Places by the reference scan, or by the model's markers; without either, an old placement is removed.
-    A refusal stops the run."""
-    if inputs(out, reference, wall_model, by_markers) is None:
+def place(out: Path, reference: Path | None, wall_model: Path | None, by_markers: bool, known: Path | None = None,
+          manifest: dict | None = None) -> dict:
+    """Places by the reference scan, the model's markers or its known holds; without any, an old placement is removed.
+    A refusal stops the run. `manifest`: the scan's, for the holds' ICP start."""
+    if inputs(out, reference, wall_model, by_markers, known) is None:
         clear(out)
         return {"placed": False}
     try:
@@ -72,6 +77,8 @@ def place(out: Path, reference: Path | None, wall_model: Path | None, by_markers
             numbers = run.by_reference(out, reference, load_surfaces(out))
             mark_used(reference, out)
             return numbers
-        return run.by_markers(out, wall_model)
+        if by_markers:
+            return run.by_markers(out, wall_model)
+        return run.by_holds(out, wall_model, known, manifest or {})
     except PlacementRefused as refused:
         raise SystemExit("[place] refused, nothing placed: " + "; ".join(refused.reasons)) from refused
