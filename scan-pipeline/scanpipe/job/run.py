@@ -8,6 +8,7 @@ with the reason and whether another try may help.
 """
 
 import hashlib
+import json
 import signal
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from pathlib import Path
 from .. import cli, stages
 from ..docker_runner import check_image
 from ..package import ScanPackage
+from ..placing import known_holds
 from . import adopt, format as fmt, result, version
 
 SKIPPED = ("eval-poses", "eval-surface", "facets", "panels")
@@ -47,6 +49,26 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def placement(job: fmt.Job, model: Path) -> str:
+    """markers, holds or none; auto is markers when the wall has its markers on and the model has sheets."""
+    if job.placement != "auto":
+        return job.placement
+    doc = json.loads(model.read_text(encoding="utf-8"))
+    doc = json.loads(doc["Json"]) if isinstance(doc, dict) and "Json" in doc else doc
+    has_sheets = isinstance(doc, dict) and bool(doc.get("markers"))
+    return "markers" if job.wall_markers and has_sheets else "holds"
+
+
+def holds_file(job: fmt.Job, work: Path) -> Path:
+    """job.json's holds as the `place` stage reads them (none sent: an empty list, which `place` refuses)."""
+    holds = job.holds or {}
+    path = work / fmt.KNOWN_HOLDS_FILE
+    doc = known_holds.document(holds.get("items") or [], holds.get("generation"), holds.get("offsetsMm"))
+    if not path.exists() or json.loads(path.read_text(encoding="utf-8")) != doc:  # unchanged: `place` is not rerun
+        fmt.write_json_atomic(path, doc)
+    return path
+
+
 def context(job: fmt.Job, bundle: Path, scan: Path, out: Path, colmap_image: str) -> stages.Context:
     """The pipeline's options for this job; the job's inputs are checked first."""
     model = bundle / job.model_file
@@ -62,8 +84,10 @@ def context(job: fmt.Job, bundle: Path, scan: Path, out: Path, colmap_image: str
     if missing:
         raise Refused(f"photo(s) missing from the scan: {', '.join(missing)}")
     ordered = sorted(job.photos, key=lambda p: (p.col, p.row) != (0, 0))  # the centre panel first
+    mode = placement(job, model)
     return stages.Context(package=package, out=out, wall_model=model, colmap_image=colmap_image,
-                          place_by_markers=job.place_by_markers, keep_remote=True, resume_dense=True,
+                          place_by_markers=mode == "markers", keep_remote=True, resume_dense=True,
+                          known_holds=holds_file(job, out.parent) if mode == "holds" else None,
                           photos=[scan / p.file for p in ordered] or None,
                           photo_panels={p.name: (p.col, p.row) for p in job.photos} or None)
 

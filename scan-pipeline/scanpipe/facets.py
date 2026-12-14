@@ -38,7 +38,11 @@ class Facet:
 
 def load_facets(model_json: Path) -> list[Facet]:
     with open(model_json, encoding="utf-8") as handle:
-        model = json.loads(json.load(handle)["Json"])
+        return facets_of(json.loads(json.load(handle)["Json"]))
+
+
+def facets_of(model: dict) -> list[Facet]:
+    """The facets of a wall model document (the `Json` part of model.json), in model metres."""
     out = []
     for seg in model["segments"]:
         for f in seg["facets"]:
