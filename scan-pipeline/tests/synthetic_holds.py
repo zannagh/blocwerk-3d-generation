@@ -64,12 +64,15 @@ def surface(facet, domes, rng, noise=0.0015) -> np.ndarray:
     return facet.point(A.ravel(), B.ravel()) + (H.ravel() + rng.normal(0, noise, H.size))[:, None] * facet.n
 
 
-def scan(T: np.ndarray, wall: dict, seed=1, unseen=()):
-    """(dense points, thinned points, their normals) of the wall placed in the room by T; `unseen` facets left out."""
+def scan(T: np.ndarray, wall: dict, seed=1, unseen=(), partly=None):
+    """(dense points, thinned points, their normals) of the wall placed in the room by T; `unseen` facets left out.
+    `partly`: {facet id: the share of its height, from the bottom, that the scan saw}."""
     rng = np.random.default_rng(seed)
     pts, nrm = [], []
     for f in [f for f in facets_of(document()) if f.fid not in unseen]:
         p = surface(f, wall[f.fid], rng)
+        if partly and f.fid in partly:
+            p = p[(p - f.origin) @ f.v < f.b0 + partly[f.fid] * (f.b1 - f.b0)]
         pts.append(p)
         nrm.append(np.repeat(f.n[None], len(p), 0))
     p, n = np.concatenate(pts), np.concatenate(nrm)

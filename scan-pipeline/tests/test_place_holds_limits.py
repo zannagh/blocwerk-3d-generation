@@ -1,5 +1,5 @@
 """What the hold placement does with input it should not trust: stored positions with a systematic offset, too few
-holds found again, holds in one line, a wall that fits two slides, and a start whose size is wrong."""
+holds found again, holds in one line, a wall that fits two slides, and a start whose size is wrong or not pinned."""
 
 import numpy as np
 import pytest
@@ -72,31 +72,36 @@ def test_a_wall_that_fits_two_slides_is_refused():
         hold_fit.main_slide(facets, {"0"}, np.zeros(len(P), int), P, found, np.eye(4), {})
 
 
-def start_on(points, normals, size):
-    """The checked start from a rigid placement at the true pose but the model's own size."""
+GOOD_FIT = {"icp_fitness": 0.63, "icp_rmse_cm": 1.3}  # as on scans 1 to 3
+SLIVER = {"7": 0.02}  # the closing wall hardly seen, as on scans 1 and 2: no opposing pair
+
+
+def start_on(points, normals, fit=None):
+    """The checked start from a rigid placement at the true pose but the model's own size; `fit`: its numbers."""
     rigid = similarity(scale=1.0)
-    return start.checked(rigid, {}, facets_of(sh.document()), points, normals)
+    return start.checked(rigid, GOOD_FIT if fit is None else fit, facets_of(sh.document()), points, normals)
 
 
 def test_a_start_with_the_scans_size_passes_and_says_which_facets_carry_it():
     wall = sh.holds()
     _, points, normals = sh.scan(similarity(scale=0.995), wall)
-    M, numbers = start_on(points, normals, 0.995)
+    M, numbers = start_on(points, normals)
     assert parts(M)[0] == pytest.approx(0.995, abs=1e-3)
     assert not numbers["start_icp_stopped"] and numbers["start_opposing_facets"] == [["1", "7"]]
+    assert numbers["size_unpinned"] is False
     assert set(numbers["start_scale_without_facet"]) == {"0", "1", "3", "7"}
 
 
 def test_a_start_whose_size_is_far_off_the_models_is_refused():
     _, points, normals = sh.scan(similarity(scale=0.985), sh.holds())
     with pytest.raises(PlacementRefused, match="size from ICP differs"):
-        start_on(points, normals, 0.985)
+        start_on(points, normals)
 
 
 def test_an_icp_that_finds_too_little_is_refused_not_kept_at_size_one():
     _, points, normals = sh.scan(similarity(scale=0.995), sh.holds())
     with pytest.raises(PlacementRefused, match="found only"):
-        start_on(points + [0, 5.0, 0], normals, 0.995)  # the surface is 5 m away from where the start put the wall
+        start_on(points + [0, 5.0, 0], normals)  # the surface is 5 m away from where the start put the wall
 
 
 def test_a_failed_rigid_fit_is_a_refusal():
@@ -107,8 +112,37 @@ def test_a_failed_rigid_fit_is_a_refusal():
     assert len(model_cloud(facets_of(sh.document()), 0.5)[0]) > 0
 
 
-def test_a_scan_without_the_opposing_wall_is_refused_for_its_size():
-    """Without the closing wall nothing faces the side wall: the size is not pinned (it may shrink)."""
+def test_a_pinned_size_does_not_need_the_convergence_limit():
+    _, points, normals = sh.scan(similarity(scale=0.995), sh.holds())
+    _, numbers = start_on(points, normals, {"icp_fitness": 0.35, "icp_rmse_cm": 1.8})
+    assert numbers["size_unpinned"] is False
+
+
+def test_without_an_opposing_pair_a_well_converged_size_is_taken_and_marked_unpinned():
+    _, points, normals = sh.scan(similarity(scale=0.995), sh.holds(), partly=SLIVER)
+    M, numbers = start_on(points, normals)
+    assert numbers["start_opposing_facets"] == [] and numbers["size_unpinned"] is True
+    assert parts(M)[0] == pytest.approx(0.995, abs=1e-3)
+
+
+@pytest.mark.parametrize("fit", [{"icp_fitness": 0.49, "icp_rmse_cm": 1.3}, {"icp_fitness": 0.63, "icp_rmse_cm": 1.51},
+                                 {}])
+def test_without_an_opposing_pair_a_poorly_converged_start_is_refused(fit):
+    _, points, normals = sh.scan(similarity(scale=0.995), sh.holds(), partly=SLIVER)
+    with pytest.raises(PlacementRefused, match="too poor to take its size") as refused:
+        start_on(points, normals, fit)
+    assert len(refused.value.reasons) == 1
+
+
+def test_without_an_opposing_pair_a_size_outside_the_bound_is_refused():
+    _, points, normals = sh.scan(similarity(scale=0.985), sh.holds(), partly=SLIVER)
+    with pytest.raises(PlacementRefused, match="size from ICP differs") as refused:
+        start_on(points, normals)
+    assert len(refused.value.reasons) == 1
+
+
+def test_a_size_that_collapses_without_the_opposing_wall_is_refused():
+    """With nothing at all facing the side wall the size-free ICP shrinks to a point: the bound catches it."""
     _, points, normals = sh.scan(similarity(scale=0.995), sh.holds(), unseen=("7",))
-    with pytest.raises(PlacementRefused, match="nothing pins the size"):
-        start_on(points, normals, 0.995)
+    with pytest.raises(PlacementRefused, match="size from ICP differs"):
+        start_on(points, normals)

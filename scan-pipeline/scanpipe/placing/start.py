@@ -12,9 +12,16 @@ refuses the failure seen on scan 3's data: without the sidewall the ICP size fal
 
 Two surfaces facing each other pin the size (their distance); planes that all meet in one point do not (a size-free
 point-to-plane ICP may shrink towards it). On scan 3 the sidewall and the far closing panel face each other 6.3 m
-apart; without the sidewall's points the size falls to 0.98367. So a start needs a pair of opposing facets (normals
-within OPPOSING_DEG, MIN_APART_M apart) that the ICP found on the scan: each with MIN_SEEN of its points and at least
-MIN_SEEN_POINTS paired within SEEN_REACH (scan 3: sidewall 48 %, closing panel 9 %).
+apart; without the sidewall's points the size falls to 0.98367. Such a pair of opposing facets (normals within
+OPPOSING_DEG, MIN_APART_M apart), each with MIN_SEEN of its points and at least MIN_SEEN_POINTS paired within
+SEEN_REACH (scan 3: sidewall 48 %, closing panel 9 %), pins the size.
+
+Without such a pair the size is taken only from a well converged ICP, and the placement says `size_unpinned`. Scans 1
+and 2 saw under 2 % of the closing panel, and their sizes were within 0.06 % of the markers'. Convergence is read from
+the rigid fit (facet_fit: share of model points with a partner within 3 cm, and their RMSE): 0.634 / 1.26 cm on scan 1,
+0.673 / 1.30 cm on scan 2, 0.609 / 1.16 cm and 0.688 / 1.37 cm on scan 3 (stored cloud, mesh). No badly converged
+scan has been seen, so MIN_FITNESS and MAX_RMSE_CM leave a margin around these; they are not a measured boundary.
+An unpinned size that is wrong by less than MAX_SIZE_OFF is not noticed.
 
 How far the size moves when one facet is left out is reported (`start_scale_without_facet`), not judged: on scan 3
 the sidewall alone moves it 1.07 % and every other facet under 0.07 %, so a bound there would refuse that good scan.
@@ -31,6 +38,7 @@ from .similarity import parts
 MAX_SIZE_OFF = 0.010
 OPPOSING_DEG, MIN_APART_M = 25.0, 1.0
 SEEN_REACH, MIN_SEEN, MIN_SEEN_POINTS = 0.02, 0.05, 200
+MIN_FITNESS, MAX_RMSE_CM = 0.50, 1.5
 
 
 def seen_share(facets, points, normals, M) -> dict:
@@ -51,6 +59,12 @@ def opposing_seen(facets, seen: dict) -> list[list[str]]:
             if f.n @ g.n < limit and abs((g.origin - f.origin) @ f.n) >= MIN_APART_M]
 
 
+def converged(rigid_numbers: dict) -> bool:
+    """Whether the rigid fit is good enough to take the ICP's size where no opposing pair pins it."""
+    return (rigid_numbers.get("icp_fitness", 0.0) >= MIN_FITNESS
+            and rigid_numbers.get("icp_rmse_cm", np.inf) <= MAX_RMSE_CM)
+
+
 def checked(rigid: np.ndarray, rigid_numbers: dict, facets, points, normals) -> tuple[np.ndarray, dict]:
     """(the size-free ICP placement, numbers) from the rigid one, or PlacementRefused."""
     p, n = facet_fit.model_cloud(facets, 0.02)
@@ -62,8 +76,12 @@ def checked(rigid: np.ndarray, rigid_numbers: dict, facets, points, normals) -> 
                "start_scale_without_facet": without_each(facets, points, normals, rigid) if len(facets) > 1 else {}}
     seen = seen_share(facets, points, normals, M)
     pairs = opposing_seen(facets, seen)
-    numbers.update({"start_seen_share": {k: v[0] for k, v in seen.items()}, "start_opposing_facets": pairs})
-    require([(bool(pairs), "no two facets that face each other were both found on the scan: nothing pins the size"),
+    numbers.update({"start_seen_share": {k: v[0] for k, v in seen.items()}, "start_opposing_facets": pairs,
+                    "size_unpinned": not pairs})
+    require([(bool(pairs) or converged(rigid_numbers), "no two facets that face each other were both found on the "
+              f"scan, and the facets' ICP is too poor to take its size without them: fitness "
+              f"{rigid_numbers.get('icp_fitness')} (at least {MIN_FITNESS:.2f}), inlier RMSE "
+              f"{rigid_numbers.get('icp_rmse_cm')} cm (at most {MAX_RMSE_CM})"),
              (not stats["stopped"], f"the facets' ICP found only {stats.get('pairs_when_stopped')} pairs on the scanned "
               f"surface (limit {icp.MIN_PAIRS}): no size to place by holds"),
              (abs(size - 1) <= MAX_SIZE_OFF, f"the scan's size from ICP differs from the wall model's by "
