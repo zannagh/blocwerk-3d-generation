@@ -92,7 +92,8 @@ def test_reads_a_create_job_without_a_model(tmp_path):
 @pytest.mark.parametrize("changes, words", [
     ({"model": {"id": "9c4a", "file": "model.json", "sha256": "a" * 64}}, "create job with a model"),
     ({"holds": {"items": []}}, "create job with holds"),
-    ({"mode": "rebuild"}, "not one of update, create"),
+    ({"mode": "rebuild"}, "not one of create"),
+    ({"mode": "update"}, "not one of create"),  # an update is a job without a mode
     ({"mode": ...}, "no id"),  # without mode a job is an update, and an update needs its model
 ])
 def test_refuses_a_create_job_that_is_not_one(tmp_path, changes, words):

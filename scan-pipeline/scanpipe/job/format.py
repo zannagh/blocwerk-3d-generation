@@ -19,7 +19,7 @@ RESULT_ZIP = "result.zip"
 STATUS_FILE = "status.json"
 KNOWN_HOLDS_FILE = "known-holds.json"  # in the work folder: job.json's holds for the `place` stage
 PLACEMENTS = ("markers", "holds", "auto")
-MODES = ("update", "create")  # update: place the wall's model in the scan; create: the scan makes the wall's first model
+MODES = ("create",)  # the one the job can name: the scan makes the wall's first model; no mode (or null) is an update, which places the wall's model in the scan
 
 # What the zip carries, as (folder, glob) relative to the pipeline's output: what the server's import reads.
 # photos/<name>.jpg is added per photo of job.json (the other photo files are review pictures).
@@ -101,7 +101,7 @@ def holds_of(doc: dict) -> dict | None:
 
 
 def mode_of(doc: dict) -> str:
-    """update (also when job.json does not say) or create; a create job has no model and no holds to place by."""
+    """update (when job.json names no mode, or null; it cannot name 'update') or create; a create job has no model and no holds to place by."""
     mode = doc.get("mode")
     if mode is None:
         return "update"
