@@ -5,10 +5,10 @@ it the stage is not finished.
 
 The first photo given is the panel at col 0; the others get columns left and right of it by where they were taken.
 A job names each photo's panel itself (`panels`: name to (col, row)); those are used as given.
-photos/<name>.jpg is the exact image the camera and tiles belong to (its SHA-256 is listed).
+photos/<name>.jpg is the image the camera and tiles belong to. The SHA-256 listed is that of the photo as the server
+stores it (photo_stored: no lens EXIF), which is what the server checks the tiles against.
 """
 
-import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 import open3d as o3d
 
-from . import facets as facet_model, viewer_faces, viewer_fit, viewer_mesh, viewer_render, viewer_store, viewer_tiles
+from . import facets as facet_model, photo_stored, viewer_faces, viewer_fit, viewer_mesh, viewer_render, viewer_store, viewer_tiles
 from .ortho_views import ImageCache, open_scene
 from .photo_camera import PhotoCamera
 
@@ -60,7 +60,7 @@ def tiles(cam, photo, views, depth, cache, model_facets, M, folder: Path) -> dic
 def photo_entry(out: Path, name: str, cam, panel: tuple[int, int], M, stamps: dict, build) -> dict:
     """One photo of viewer.json; its tiles are kept only if made from the same photo, camera and scan (viewer_store)."""
     jpg = out / "photos" / f"{name}.jpg"
-    entry = {"name": name, "col": panel[0], "row": panel[1], "photoSha256": hashlib.sha256(jpg.read_bytes()).hexdigest(),
+    entry = {"name": name, "col": panel[0], "row": panel[1], "photoSha256": photo_stored.stored_sha256(jpg.read_bytes()),
              "width": cam.width, "height": cam.height, "camera": model_camera(cam, M),
              "tile": viewer_tiles.TILE, "fade": FADE}
     key = {**stamps, "photoSha256": entry["photoSha256"], "camera": entry["camera"], "tile": entry["tile"]}
