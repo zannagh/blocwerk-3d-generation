@@ -169,7 +169,7 @@ scan-runner --instance https://blocwerk.app=~/.config/scan-runner/prod.key \
   that is down waits on its own back-off (up to 5 min) without holding up the others; one that refuses its key is no
   longer asked, and when all have, the runner ends with exit code 3.
 - Before each claim: at least `--min-free-gb` free under the work root, Docker answers, the image is there, and no other
-  live process holds the busy lock. Hello names the capability `process-scan`; a claim of another kind, or one that
+  live process holds the busy lock. Hello names the capabilities `process-scan` and `process-scan-create` (the second says the runner also takes create-mode jobs, which the server offers only to runners that name both); a claim of another kind, or one that
   meets a lock taken in the meantime, is handed back at once (as a shutdown: no attempt used).
 - One busy lock for all instances: held while any job runs, so the machine runs one scan at a time and its idle
   power-off waits. It names host, boot, pid and the process's start time; a lock from another boot, of a dead process,
