@@ -15,6 +15,11 @@ from scanpipe.scanrunner import api as runner_api, busy, instances as runner_ins
 from scanpipe.scanrunner.busy import BusyLock
 
 
+def test_the_hello_names_both_scan_capabilities():
+    body = loop.hello_body()
+    assert body["capabilities"] == ["process-scan", "process-scan-create"]
+
+
 def test_a_heartbeat_survives_an_unexpected_error(monkeypatch):
     from scanpipe.scanrunner.heartbeat import Heartbeat
 
