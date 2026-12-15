@@ -9,7 +9,8 @@ from .surface import Surface
 
 MIN_HOLDS = 30  # cells with holds
 REACH_M = 0.35  # holds closer than twice this belong to one field; the field reaches this far past its outer holds
-WIDE_M = 0.6  # only parts at least this wide and deep are split off; thin strips at the edge stay
+WIDE_M = 0.6  # only parts at least this wide and deep are split off; thin strips at the edge stay, unless they lie
+# within half that of a part: then they are the part's rim
 MIN_M2 = 0.5
 
 
@@ -42,8 +43,11 @@ def beyond_holds(s: Surface) -> tuple[np.ndarray, np.ndarray] | None:
     count, label, stats, _ = cv2.connectedComponentsWithStats(wide, connectivity=8)
     big = [i for i in range(1, count) if stats[i, 4] * CELL ** 2 >= MIN_M2]
     parts = np.zeros(label.shape, int)
+    r = int(round(WIDE_M / 2 / CELL))
+    disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
     for k, i in enumerate(big):
-        parts[label == i] = k + 1
+        near = cv2.dilate((label == i).astype(np.uint8), disc) & outside  # the strips the opening left at its rim
+        parts[(near > 0) & (parts == 0)] = k + 1
     return (parts, lo) if big else None
 
 

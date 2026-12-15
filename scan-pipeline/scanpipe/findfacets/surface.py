@@ -23,6 +23,8 @@ class Surface:
     holds: np.ndarray | None = None  # (k, 2) in-plane centres of small separate things in front (holds)
     polygon: np.ndarray | None = None  # (k, 2) convex outline, in-plane
     notes: list[str] = field(default_factory=list)  # what a person should look at
+    kickboard: bool = False
+    edges: list[dict] = field(default_factory=list)  # what ends each side of the outline (edges.classify)
 
     @classmethod
     def of(cls, c, n, points) -> "Surface":
