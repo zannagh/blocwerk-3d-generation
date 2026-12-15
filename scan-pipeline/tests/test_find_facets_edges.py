@@ -37,14 +37,15 @@ def filmed(points, normals, c2w):
     return points[keep], normals[keep]
 
 
-def scene(xs=np.arange(-.4, 3.5, .3), plain=None, side=False, seed=0):
+def scene(xs=np.arange(-.4, 3.5, .3), plain=None, side=False, seed=0, holds_top=2.5):
     """One 3 x 2.6 m panel over a kickboard, free-standing on a floor, with a mat against the kickboard's foot (it
     reads 12 mm forward in its lowest 5 cm). `plain`: 'corner' room wall at the right, 'flush' one in the panel's plane
     to the right (the panel is then vertical, one plane with the kickboard), or 'ceiling' on top. `side`: a side wall
-    with holds on the left, from the floor to the panel and 1.2 m out into the room."""
+    with holds on the left, from the floor to the panel and 1.2 m out into the room. `holds_top`: the panel's holds
+    reach up to this height (m along the panel), above that it is bare."""
     rng = np.random.default_rng(seed)
     panel = {**PANEL, "v": [0, 1, 0]} if plain == "flush" else PANEL
-    parts = [sw.patch(panel, (0, WIDTH), (0, LENGTH), rng), sw.bumps(panel, (.1, 2.9), (.1, 2.5), rng, 90),
+    parts = [sw.patch(panel, (0, WIDTH), (0, LENGTH), rng), sw.bumps(panel, (.1, 2.9), (.1, holds_top), rng, 90),
              sw.patch(KICK, (0, WIDTH), (.05, .4), rng), sw.bumps(KICK, (.1, 2.9), (.1, .3), rng, 25, .03, .03),
              sw.patch({**KICK, "origin": [0, 0, .012]}, (0, WIDTH), (0, .05), rng),
              sw.patch({"origin": [-1, 0, 3], "u": [1, 0, 0], "v": [0, 0, -1]}, (0, WIDTH + 2), (0, 3), rng),
@@ -166,13 +167,20 @@ def test_a_plain_room_wall_or_ceiling_at_a_fold_is_left_out_and_ends_the_outline
         assert edge_at(main, right_side(main))["kind"] == edges.PLAIN
 
 
-def test_a_plain_room_wall_in_the_panel_plane_is_left_out_past_the_holds():
-    """No fold to end at: the wall ends where its holds' reach ends (beyond.REACH_M past the outermost ones)."""
+def test_a_room_wall_in_the_panel_plane_is_unsure_not_left_out():
+    """No fold to end at: it may be climbing wall, so a person decides (it is not plain: nothing folds away)."""
     choice, (main,), _ = find(plain="flush", xs=np.arange(-.4, 5.6, .3))
-    assert not choice.unsure and choice.beside and select.PLAIN in [x["reason"] for x in choice.left_out]
-    holds = WIDTH - .1 + .05  # the outermost holds' right side
-    assert WIDTH - .03 < corners(main)[:, 0].max() < holds + beyond.REACH_M + .1
-    assert edge_at(main, right_side(main))["kind"] == edges.PLAIN
+    assert choice.unsure and not choice.beside and select.PLAIN not in [x["reason"] for x in choice.left_out]
+    assert all(why in select.PLAIN_CANDIDATES for _, why in choice.unsure)
+
+
+def test_a_bare_top_above_the_holds_stays_unsure_and_no_edge_is_called_plain():
+    """A panel 3 x 2.6 m with holds only up to 1.4 m: the bare top is the panel's own plane, not a plain wall. It is
+    asked about, not left out; no outline edge of the panel meets a plain surface."""
+    choice, (main, *_), _ = find(holds_top=1.4)
+    assert [why for _, why in choice.unsure] == [select.BEYOND] and choice.unsure[0][0].area > 2
+    assert not choice.beside and select.PLAIN not in [x["reason"] for x in choice.left_out]
+    assert edges.PLAIN not in [e["kind"] for e in main.edges]
 
 
 def test_a_side_wall_with_holds_is_kept_and_folds_into_the_panel():

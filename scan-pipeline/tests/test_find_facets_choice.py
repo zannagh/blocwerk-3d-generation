@@ -113,6 +113,16 @@ def test_a_joined_surface_without_holds_is_a_plain_wall_and_left_out():
     assert [x["reason"] for x in found.left_out] == [select.PLAIN]
 
 
+@pytest.mark.parametrize("fold,plain", [(0, False), (10, False), (14, False), (20, True), (90, True)])
+def test_a_surface_without_holds_is_plain_only_where_it_folds_away_by_15_degrees_or_more(fold, plain):
+    wall = surface(lean(45), (0, 4), (0, 2))
+    top = surface({**lean(45 + fold), "origin": top_of(lean(45), 2)}, (0, 4), (0, 2), relief=0.0, seed=1)
+    found = select.set_beside(choose(wall, top), lambda s: s.relief)
+    assert found.kept == [wall]
+    assert (found.beside == [top]) is plain
+    assert bool(found.unsure) is not plain
+
+
 def test_a_plain_surface_elsewhere_stays_unsure():
     wall, far = surface(lean(45), (0, 4), (0, 3)), surface(lean(0, 9), (0, 2), (0, 2), relief=0.0, seed=1)
     found = select.set_beside(choose(wall, far), lambda s: s.relief)

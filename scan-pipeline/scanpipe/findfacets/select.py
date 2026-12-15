@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.spatial import cKDTree
 
+from .folds import PLAIN_FOLD_DEG
 from .surface import Surface
 
 FLOOR_TILT, UNDERSIDE_TILT, LOW_M = -60.0, 60.0, 0.35
@@ -154,13 +155,20 @@ def choose(surfaces: list[Surface], keyframes: int, split=None) -> Choice:
 
 def set_beside(out: Choice, relief) -> Choice:
     """Unsure surfaces joined to the wall that have no hold relief of their own (`relief(s)`: with the kept surfaces'
-    points left out, as a wall's edge stands in front of the room wall it meets) are plain: where the wall ends."""
+    points left out, as a wall's edge stands in front of the room wall it meets) are plain: where the wall ends. Only a
+    surface that folds away from the wall it joins by PLAIN_FOLD_DEG or more can be plain: a bare part of the wall's own
+    plane, or one at a shallow fold (a bare top above the holds), may still be climbing wall: a person is asked."""
     for s, why in list(out.unsure):
-        if why in PLAIN_CANDIDATES and any(joins(s, k) or joins(k, s) for k in out.kept) and relief(s) < RELIEF[0]:
+        if why in PLAIN_CANDIDATES and any(folds_from(s, k) for k in out.kept) and relief(s) < RELIEF[0]:
             out.unsure = [x for x in out.unsure if x[0] is not s]
             out.beside.append(s)
             out.drop(s, PLAIN)
     return out
+
+
+def folds_from(s: Surface, wall: Surface) -> bool:
+    """`s` joins `wall` and folds away from it by at least PLAIN_FOLD_DEG."""
+    return abs(s.n @ wall.n) < np.cos(np.radians(PLAIN_FOLD_DEG)) and (joins(s, wall) or joins(wall, s))
 
 
 def refuse_rivals(main: Surface, rest: list[Surface], keyframes: int):
