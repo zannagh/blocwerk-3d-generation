@@ -98,12 +98,35 @@ def test_a_big_stepped_out_panel_is_unsure_and_a_volume_is_not():
     assert [x["reason"] for x in found.left_out] == ["in front of a bigger surface"]
 
 
-@pytest.mark.parametrize("change,reason", [({"views": 0}, "hardly filmed"), ({"relief": .0}, "no holds")])
-def test_a_joined_surface_without_views_or_holds_is_unsure(change, reason):
+def test_a_joined_surface_hardly_filmed_is_unsure():
     wall = surface(lean(45), (0, 4), (0, 3))
-    side = surface({"origin": [0, .4, 0], "u": [0, 0, -1], "v": [0, 1, 0]}, (-2, 0), (0, 2), **change)
+    side = surface({"origin": [0, .4, 0], "u": [0, 0, -1], "v": [0, 1, 0]}, (-2, 0), (0, 2), views=0)
     found = choose(wall, side)
-    assert found.kept == [wall] and found.unsure[0][1] == reason
+    assert found.kept == [wall] and found.unsure[0][1] == "hardly filmed"
+
+
+def test_a_joined_surface_without_holds_is_a_plain_wall_and_left_out():
+    wall = surface(lean(45), (0, 4), (0, 3))
+    side = surface({"origin": [0, .4, 0], "u": [0, 0, -1], "v": [0, 1, 0]}, (-2, 0), (0, 2), relief=0.0)
+    found = select.set_beside(choose(wall, side), lambda s: s.relief)
+    assert found.kept == [wall] and not found.unsure and found.beside == [side]
+    assert [x["reason"] for x in found.left_out] == [select.PLAIN]
+
+
+@pytest.mark.parametrize("fold,plain", [(0, False), (10, False), (14, False), (20, True), (90, True)])
+def test_a_surface_without_holds_is_plain_only_where_it_folds_away_by_15_degrees_or_more(fold, plain):
+    wall = surface(lean(45), (0, 4), (0, 2))
+    top = surface({**lean(45 + fold), "origin": top_of(lean(45), 2)}, (0, 4), (0, 2), relief=0.0, seed=1)
+    found = select.set_beside(choose(wall, top), lambda s: s.relief)
+    assert found.kept == [wall]
+    assert (found.beside == [top]) is plain
+    assert bool(found.unsure) is not plain
+
+
+def test_a_plain_surface_elsewhere_stays_unsure():
+    wall, far = surface(lean(45), (0, 4), (0, 3)), surface(lean(0, 9), (0, 2), (0, 2), relief=0.0, seed=1)
+    found = select.set_beside(choose(wall, far), lambda s: s.relief)
+    assert not found.beside and found.unsure[0][1] == "no holds"
 
 
 def test_a_surface_elsewhere_in_the_room_is_not_kept():

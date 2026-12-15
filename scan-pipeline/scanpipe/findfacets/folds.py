@@ -4,11 +4,12 @@ import cv2
 import numpy as np
 from scipy.spatial import cKDTree
 
-from .regions import CELL, outline
+from .regions import outline
 from .surface import Surface
 
 NEAR_M = 0.20
 MIN_FOLD_DEG = 4.0  # flatter folds have no sharp line
+PLAIN_FOLD_DEG = 15.0  # a plain neighbour (room wall, ceiling) folding away at least this much ends the outline
 MAX_LOSS = 0.05  # a cut that would take more of the surface's own points is not made
 EDGE_M = 0.06  # cells this near the fold line are the edge
 END_M = 0.15  # the neighbour must reach this close to both ends of the surface along the fold
@@ -63,9 +64,10 @@ def fold_line(s: Surface, other: Surface) -> tuple[np.ndarray | None, str | None
 
 
 def to_fold(poly: np.ndarray, line: np.ndarray) -> np.ndarray:
-    """Corners less than a cell inside the fold are moved onto it (the cells stop up to half a cell short)."""
+    """Corners less than EDGE_M inside the fold are moved onto it: the cells stop up to half a cell short, and at a
+    shallow fold the neighbour's plane takes the last few centimetres of points."""
     d = poly @ line[:2] + line[2]
-    near = (d > 0) & (d < CELL)
+    near = (d > 0) & (d < EDGE_M)
     return poly - np.where(near, d, 0)[:, None] * line[:2]
 
 
@@ -107,9 +109,15 @@ def cut_one(s: Surface, others: list[Surface]):
     return cells, poly
 
 
-def cut(surfaces: list[Surface]) -> list[Surface]:
-    """Sets every surface's outline and notes; all cuts see the uncut neighbours."""
-    results = [cut_one(s, [o for o in surfaces if o is not s]) for s in surfaces]
+def folds_away(s: Surface, plain: Surface) -> bool:
+    return abs(s.n @ plain.n) < np.cos(np.radians(PLAIN_FOLD_DEG))
+
+
+def cut(surfaces: list[Surface], plain: list[Surface] = ()) -> list[Surface]:
+    """Sets every surface's outline and notes; all cuts see the uncut neighbours. `plain` surfaces (room walls,
+    ceilings) cut only where they fold away by PLAIN_FOLD_DEG or more."""
+    results = [cut_one(s, [o for o in surfaces if o is not s] + [o for o in plain if folds_away(s, o)])
+               for s in surfaces]
     for s, (cells, poly) in zip(surfaces, results):
         s.solid, s.polygon = cells, poly
     return surfaces

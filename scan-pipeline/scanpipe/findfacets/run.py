@@ -3,13 +3,15 @@ and facets/placement.json (model metres to scan world, exact: no fitting needed 
 matched to) and facets/surfaces.npz. The folder facets/ of the wall's first scan is what --reference takes."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import open3d as o3d
+from scipy.spatial import cKDTree
 
 from ..facets import load_facets
-from . import beyond, document, folds, planes, regions, select
+from . import beyond, document, edges, folds, kickboard, planes, regions, select
 from .surface import Surface
 
 SAMPLES = 600000
@@ -22,10 +24,23 @@ def find_surfaces(points: np.ndarray, normals: np.ndarray, c2w: np.ndarray):
     for s in surfaces:
         s.views = regions.count_views(s, c2w)
     choice = select.choose(surfaces, len(c2w), lambda s: split_main(s, p, c2w))
-    folds.cut(choice.kept)
+    rest = without(p, choice.kept)
+    select.set_beside(choice, lambda s: regions.measure(replace(s), np.concatenate([s.points, rest])).relief)
+    for s in kickboard.mark(choice.kept, select.floor_level(surfaces)):
+        kickboard.refit(s, p)
+    folds.cut(choice.kept, choice.beside)
     for s, _ in choice.unsure:
         s.polygon = regions.outline(s.solid)
+    unsure, level = [s for s, _ in choice.unsure], [s for s in surfaces if s.n[1] > 0.94]
+    for s in choice.kept:
+        s.edges = edges.classify(s, [o for o in choice.kept if o is not s] + unsure, choice.beside + level, c2w)
     return choice
+
+
+def without(p: np.ndarray, surfaces) -> np.ndarray:
+    """The points that are none of the surfaces' own."""
+    on = cKDTree(np.concatenate([s.points for s in surfaces])).query(p, distance_upper_bound=1e-6)[0] < 1e-6
+    return p[~on]
 
 
 def split_main(main: Surface, p: np.ndarray, c2w: np.ndarray):
