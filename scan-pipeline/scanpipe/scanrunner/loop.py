@@ -32,6 +32,9 @@ from .job import ScanJob, Settings
 
 log = logging.getLogger("scan-runner")
 CAPABILITY = "process-scan"
+# Announced next to CAPABILITY: this runner also takes jobs in create mode (a wall without a model), which the
+# server offers only to runners that name both.
+CREATE_CAPABILITY = "process-scan-create"
 IDLE = 60.0  # seconds between checks while the machine is not ready
 
 
@@ -54,7 +57,7 @@ def hello_body() -> dict:
     except metadata.PackageNotFoundError:
         version = "0"
     return {"runnerVersion": f"scan-runner {version}", "platform": f"{platform.system()} {platform.machine()}",
-            "capabilities": [CAPABILITY], "paused": False}
+            "capabilities": [CAPABILITY, CREATE_CAPABILITY], "paused": False}
 
 
 def free_bytes(root: Path) -> int:
