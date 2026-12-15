@@ -21,6 +21,8 @@ MIN_JOINED_RELIEF = 0.06  # a surface joined to the wall needs this much hold re
 RIVAL = 0.5  # a second candidate for the main wall with this share of the best one's score is too close to call
 CLOSE_M = 0.05  # a surface joined across a wider gap is unsure, whatever its holds
 ACROSS, BEYOND = "joined across a gap of more than 5 cm", "beyond the main wall's holds: may be a room wall"
+PLAIN = "plain wall or ceiling at the climbing wall's edge"  # no hold relief and joined to the wall: not climbing wall
+PLAIN_CANDIDATES = ("no holds", "few holds", ACROSS, BEYOND)
 DOUBTFUL = ("hardly filmed", "no holds", "in front of a bigger surface", "not joined to the wall", "few holds", ACROSS,
             BEYOND)
 
@@ -30,6 +32,7 @@ class Choice:
     kept: list[Surface]
     unsure: list[tuple[Surface, str]] = field(default_factory=list)
     left_out: list[dict] = field(default_factory=list)
+    beside: list[Surface] = field(default_factory=list)  # plain surfaces the wall ends at (PLAIN)
 
     def drop(self, s: Surface, reason: str):
         limit = VOLUME_M2 if reason.startswith("in front") else UNSURE_M2
@@ -146,6 +149,17 @@ def choose(surfaces: list[Surface], keyframes: int, split=None) -> Choice:
     for s in good:
         if not any(s is h for h in holds):
             out.drop(s, "few holds" if any(joins(s, k) for k in out.kept) else "not joined to the wall")
+    return out
+
+
+def set_beside(out: Choice, relief) -> Choice:
+    """Unsure surfaces joined to the wall that have no hold relief of their own (`relief(s)`: with the kept surfaces'
+    points left out, as a wall's edge stands in front of the room wall it meets) are plain: where the wall ends."""
+    for s, why in list(out.unsure):
+        if why in PLAIN_CANDIDATES and any(joins(s, k) or joins(k, s) for k in out.kept) and relief(s) < RELIEF[0]:
+            out.unsure = [x for x in out.unsure if x[0] is not s]
+            out.beside.append(s)
+            out.drop(s, PLAIN)
     return out
 
 
