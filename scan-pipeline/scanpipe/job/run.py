@@ -1,6 +1,7 @@
 """Job mode: one scan job of the Blocwerk server, from its bundle (job.json, model.json) and the scan's files to the
-result zip. Evaluation, `facets` and the virtual `panels` are left out. The work folder keeps the pipeline's output
-(`out/`), so a stopped job goes on at its first unfinished stage; COLMAP's Docker volumes are kept until the job
+result zip. Evaluation, `facets` and the virtual `panels` are left out. A create job (no model in the bundle) runs
+`facets` too: the surfaces found in the scan are the wall's new model, and `place` takes them as they are. The work
+folder keeps the pipeline's output (`out/`), so a stopped job goes on at its first unfinished stage; COLMAP's Docker volumes are kept until the job
 succeeds, and a resumed `dense` redoes only missing or broken depth maps.
 
 <work>/status.json says what the run does (for the runner): `running` with the stage, then `succeeded` or `failed`
@@ -24,8 +25,11 @@ from . import adopt, format as fmt, result, version
 
 SKIPPED = ("eval-poses", "eval-surface", "facets", "panels")
 STAGES = [name for name in cli.ORDER if name not in SKIPPED]
+CREATE_STAGES = [name for name in cli.ORDER if name not in SKIPPED or name == "facets"]
 REMOTE = ("sfm", "dense", "surface")  # the stages with a Docker volume
-SCENE = ("sfm", "poses")  # a failure here is the scan's (too few camera positions), unless a tool or machine broke
+# a failure here is the scan's (too few camera positions; for a create job no wall or two in it), unless a tool or
+# machine broke
+SCENE = ("sfm", "poses", "facets")
 MACHINE = (subprocess.CalledProcessError, OSError, MemoryError)
 
 
@@ -69,11 +73,23 @@ def holds_file(job: fmt.Job, work: Path) -> Path:
     return path
 
 
-def context(job: fmt.Job, bundle: Path, scan: Path, out: Path, colmap_image: str) -> stages.Context:
-    """The pipeline's options for this job; the job's inputs are checked first."""
+def stages_of(job: fmt.Job) -> list[str]:
+    return CREATE_STAGES if job.create else STAGES
+
+
+def bundle_model(job: fmt.Job, bundle: Path) -> Path | None:
+    """The bundle's model file, checked against the job; None for a create job, which has none."""
+    if job.create:
+        return None
     model = bundle / job.model_file
     if not model.is_file() or sha256(model) != job.model_sha256:
         raise Refused(f"the bundle's {job.model_file} is not the job's model (hash differs)")
+    return model
+
+
+def context(job: fmt.Job, bundle: Path, scan: Path, out: Path, colmap_image: str) -> stages.Context:
+    """The pipeline's options for this job; the job's inputs are checked first."""
+    model = bundle_model(job, bundle)
     try:
         package = ScanPackage.open(scan)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
@@ -84,8 +100,8 @@ def context(job: fmt.Job, bundle: Path, scan: Path, out: Path, colmap_image: str
     if missing:
         raise Refused(f"photo(s) missing from the scan: {', '.join(missing)}")
     ordered = sorted(job.photos, key=lambda p: (p.col, p.row) != (0, 0))  # the centre panel first
-    mode = placement(job, model)
-    return stages.Context(package=package, out=out, wall_model=model, colmap_image=colmap_image,
+    mode = "scan" if job.create else placement(job, model)
+    return stages.Context(package=package, out=out, wall_model=model, colmap_image=colmap_image, create=job.create,
                           place_by_markers=mode == "markers", keep_remote=True, resume_dense=True,
                           known_holds=holds_file(job, out.parent) if mode == "holds" else None,
                           photos=[scan / p.file for p in ordered] or None,
@@ -143,7 +159,7 @@ def execute(job: fmt.Job, bundle: Path, scan: Path, work: Path, colmap_image: st
             ctx.resume_dense = False
         progress(name)
 
-    cli.run_stages(ctx, STAGES, on_start=started)
+    cli.run_stages(ctx, stages_of(job), on_start=started)
     progress("pack")
     doc = result.build(out, job, ctx.wall_model, version.describe(), work / fmt.RESULT_ZIP)
     release_volumes(ctx)
@@ -153,17 +169,19 @@ def execute(job: fmt.Job, bundle: Path, scan: Path, work: Path, colmap_image: st
 def run(bundle: Path, scan: Path, work: Path, colmap_image: str) -> bool:
     """Runs the job; True when result.zip is written. status.json says what happened either way."""
     work.mkdir(parents=True, exist_ok=True)
-    current, held = {"stage": None}, {}
+    current, held = {"stage": None, "order": STAGES}, {}
 
     def progress(name):
         current["stage"] = name
-        index = STAGES.index(name) + 1 if name in STAGES else len(STAGES)
-        status(work, "running", stage=name, index=index, count=len(STAGES), adopted=adopt.adopted(work / "out"))
+        order = current["order"]
+        index = order.index(name) + 1 if name in order else len(order)
+        status(work, "running", stage=name, index=index, count=len(order), adopted=adopt.adopted(work / "out"))
 
     previous = signal.signal(signal.SIGTERM, interrupt)
     try:
         job = fmt.read_job(bundle / fmt.JOB_FILE)
-        status(work, "running", stage="start", index=0, count=len(STAGES), jobId=job.job_id)
+        current["order"] = stages_of(job)
+        status(work, "running", stage="start", index=0, count=len(current["order"]), jobId=job.job_id)
         doc = execute(job, bundle, scan, work, colmap_image, progress, held)
     except (Exception, SystemExit) as error:  # every way a stage stops: the runner needs the reason
         traceback.print_exc()
