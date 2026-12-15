@@ -120,6 +120,12 @@ scan-job pack  --bundle <job bundle dir> --work <job dir>
   job.json without it keeps `placeByMarkers` (true: markers). `holds` is `{"generation", "items", "offsetsMm"}` as for
   `--place-by-holds`; the run writes it to `<work>/known-holds.json`, and placing by holds without any is refused. `--scan`: the scan's files as uploaded
   (`manifest.json` and what it names, the photos included). `--work`: the job's own folder, kept between tries.
+- A create job (`"mode": "create"`; without `mode` a job is an update) is the scan of a wall that has no model yet:
+  its `job.json` has no `model` and no `holds` (either one refuses the job), and its bundle no `model.json`. It runs
+  `facets` as well: the surfaces found in the scan become the wall's model, and `place` takes them as they are
+  (`place/model.json` is `facets/model.json`, `place/placement.json` has method `scan` and the found placement).
+  Its `result.json` names that model by its SHA-256 only (`model: {"sha256"}`: it has no id yet) and adds
+  `placement: {"method": "scan", "grade": "reference"}`.
 - The run checks first that the model's hash, the scan id and the photos are the job's, and before the first COLMAP
   stage that runs, that Docker answers and the image is there. It runs every stage except `eval-*`, `facets` and `panels`, with `--wall-model` and the job's
   photos; the viewer puts each photo on the panel the job gives it.
@@ -128,7 +134,7 @@ scan-job pack  --bundle <job bundle dir> --work <job dir>
 - `<work>/status.json` says what the run does: `running` with `stage`, `index`, `count`; then `succeeded` (with the
   zip's file count and size) or `failed` with `reason` and `retryable`, and the stages taken from an earlier run
   (`adopted`). Not retryable: a refused placement, an `sfm` or `poses` failure that is not a broken tool or machine (too
-  few camera positions), a manifest, model or scan that is not the job's, an output not placed on the job's model or
+  few camera positions), a create job's `facets` failure (no wall, or two, in the scan), a manifest, model or scan that is not the job's, an output not placed on the job's model or
   over the server's limits. Retryable: everything else, a missing Docker engine or image (the runner's to fix) and a
   stop by SIGTERM included.
 - `<work>/result.zip`: `result.json` (`blocwerk-scan-result/1`: ids, model, `pipelineVersion`, every file with its

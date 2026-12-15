@@ -36,6 +36,7 @@ class Context:
     colmap_image: str | None = None  # run COLMAP in this CUDA Docker image on this machine
     resume_dense: bool = False  # keep the job's depth maps of a cut-off run, redo the broken ones
     photo_panels: dict | None = None  # job mode: photo name -> (col, row) as the job gives them
+    create: bool = False  # the scan makes the wall's model: `place` takes the facets found in it as they are
 
     def dir(self, name: str) -> Path:
         d = self.out / name
@@ -66,7 +67,7 @@ class Context:
         """(placed model, placement) when `place` made them with this run's options; a placement from other options
         (an earlier run, then --from or --only past `place`) stops the run instead of being used or dropped."""
         wanted = placing.inputs(self.out, self.reference, self.wall_model, self.place_by_markers,
-                                self.known_holds)
+                                self.known_holds, self.create)
         on_disk = (self.out / "place" / "placement.json").exists()
         if wanted is None and not on_disk:
             return None
@@ -226,13 +227,14 @@ def run_facets(ctx: Context) -> dict:
 
 
 def place_inputs(ctx: Context):
-    return placing.inputs(ctx.out, ctx.reference, ctx.wall_model, ctx.place_by_markers, ctx.known_holds)
+    return placing.inputs(ctx.out, ctx.reference, ctx.wall_model, ctx.place_by_markers, ctx.known_holds, ctx.create)
 
 
 @stage("place", inputs=place_inputs)
 def run_place(ctx: Context) -> dict:
     manifest = ctx.package.manifest if ctx.package is not None else None
-    return placing.place(ctx.out, ctx.reference, ctx.wall_model, ctx.place_by_markers, ctx.known_holds, manifest)
+    return placing.place(ctx.out, ctx.reference, ctx.wall_model, ctx.place_by_markers, ctx.known_holds, manifest,
+                         ctx.create)
 
 
 @stage("ortho", inputs=model_input)

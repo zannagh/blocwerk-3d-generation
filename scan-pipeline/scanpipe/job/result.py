@@ -80,9 +80,23 @@ def document(path: Path) -> bytes:
     return doc["Json"].encode("utf-8")
 
 
-def placed_on(out: Path, model: Path, job: fmt.Job, placed_with: Path | None = None):
+def made_from_scan(out: Path):
+    """A create job: `place` took the model the `facets` stage found in this scan, and the output still holds it."""
+    marker = out / ".done" / "place.json"
+    used = (json.loads(marker.read_text(encoding="utf-8")).get("inputs") or {}) if marker.is_file() else {}
+    if used != placing.inputs(out, None, None, False, None, create=True):
+        raise ResultError("the output's model is not the one found in this scan: run again from `facets`")
+    if (out / fmt.CREATED_MODEL).read_bytes() != (out / "facets" / "model.json").read_bytes():
+        raise ResultError(f"{fmt.CREATED_MODEL} is not the model found in this scan: run again from `place`")
+
+
+def placed_on(out: Path, model: Path | None, job: fmt.Job, placed_with: Path | None = None):
     """The output was placed on the job's model: the bundle's model is the job's, and `place` used it, or used
-    `placed_with` (an exported row of the same model) whose document is the bundle model's byte for byte."""
+    `placed_with` (an exported row of the same model) whose document is the bundle model's byte for byte. A create
+    job's output instead holds the model found in the scan."""
+    if job.create:
+        made_from_scan(out)
+        return
     if not model.is_file() or sha256(model) != job.model_sha256:
         raise ResultError(f"the bundle's {job.model_file} is not the job's model (hash differs)")
     marker = out / ".done" / "place.json"
@@ -98,7 +112,7 @@ def placed_on(out: Path, model: Path, job: fmt.Job, placed_with: Path | None = N
         raise ResultError(f"{placed_with} holds another wall model than the job's: run again from `place`")
 
 
-def check(out: Path, job: fmt.Job, names: list[str], model: Path, placed_with: Path | None = None):
+def check(out: Path, job: fmt.Job, names: list[str], model: Path | None, placed_with: Path | None = None):
     missing = [name for name in required(job) if name not in names]
     if missing:
         raise ResultError(f"the output lacks {', '.join(missing)}")
@@ -110,10 +124,10 @@ def check(out: Path, job: fmt.Job, names: list[str], model: Path, placed_with: P
         raise ResultError(f"{len(names) + 1} entries: the server takes at most {fmt.MAX_ENTRIES}")
 
 
-def build(out: Path, job: fmt.Job, model: Path, pipeline_version: str, dest: Path,
+def build(out: Path, job: fmt.Job, model: Path | None, pipeline_version: str, dest: Path,
           placed_with: Path | None = None) -> dict:
-    """Writes the zip to `dest` and returns its result.json. `model` is the bundle's model file; `placed_with` the
-    model file `place` used when that was not the bundle's (see placed_on)."""
+    """Writes the zip to `dest` and returns its result.json. `model` is the bundle's model file (None for a create
+    job); `placed_with` the model file `place` used when that was not the bundle's (see placed_on)."""
     names = selected(out, job)
     check(out, job, names, model, placed_with)
     files = [{"name": name, "bytes": (out / name).stat().st_size, "sha256": sha256(out / name)} for name in names]

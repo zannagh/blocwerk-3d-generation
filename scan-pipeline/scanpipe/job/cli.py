@@ -50,7 +50,8 @@ def main(argv=None) -> int:
             brought = adopt.adopt(args.source.expanduser(), work / "out", args.stages, job.scan_id, args.trust)
             print(f"[adopt] {len(brought)} item(s): {', '.join(brought)}")
             return 0
-        doc = result.build(work / "out", job, bundle / job.model_file, version.describe(), work / fmt.RESULT_ZIP,
+        model = None if job.create else bundle / job.model_file
+        doc = result.build(work / "out", job, model, version.describe(), work / fmt.RESULT_ZIP,
                            args.placed_with.expanduser().resolve() if args.placed_with else None)
         print(f"[pack] {work / fmt.RESULT_ZIP}: {len(doc['files'])} files")
         return 0
