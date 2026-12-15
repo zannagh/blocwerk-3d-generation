@@ -9,6 +9,8 @@ from . import run
 from .refusal import PlacementRefused
 
 USED = "reference-for.json"  # in a first scan's facets/: the scans placed on it
+FOUND = ("model.json", "placement.json")  # what `facets` found, in facets/: a create job's model and its placement
+PLACED_ON_MODEL = ("markers", "holds", "scan")  # placements that write place/model.json
 
 
 def digest(*files: Path) -> str:
@@ -21,9 +23,11 @@ def digest(*files: Path) -> str:
 
 
 def inputs(out: Path, reference: Path | None, wall_model: Path | None, by_markers: bool,
-           known: Path | None = None) -> dict | None:
+           known: Path | None = None, create: bool = False) -> dict | None:
     """A changed reference, model, known holds, camera poses or found surfaces reruns `place`; None: nothing to place.
-    By markers wins over by holds when both are asked for."""
+    By markers wins over by holds when both are asked for. `create`: the facets found in this scan are the model."""
+    if create:
+        return {"by": "scan", "facets": digest(*(out / "facets" / name for name in FOUND))}
     scan = digest(out / "poses.json", out / "facets" / "surfaces.npz")
     if reference:
         return {"by": "reference scan", "reference": digest(reference / "model.json", reference / "cloud.npz"),
@@ -37,11 +41,11 @@ def inputs(out: Path, reference: Path | None, wall_model: Path | None, by_marker
 
 def placed(out: Path, reference: Path | None) -> tuple[Path, Path] | None:
     """(the placed model, its placement) when `place` placed one: the wall model with the phone's angles (placed by
-    markers or by holds), or the first scan's model; None otherwise."""
+    markers or by holds), the model found in this scan (a create job), or the first scan's model; None otherwise."""
     placement = out / "place" / "placement.json"
     if not placement.exists():
         return None
-    if json.loads(placement.read_text(encoding="utf-8"))["method"] in ("markers", "holds"):
+    if json.loads(placement.read_text(encoding="utf-8"))["method"] in PLACED_ON_MODEL:
         return out / "place" / "model.json", placement
     return (reference / "model.json", placement) if reference else None
 
@@ -66,13 +70,16 @@ def used_by(out: Path) -> list[str]:
 
 
 def place(out: Path, reference: Path | None, wall_model: Path | None, by_markers: bool, known: Path | None = None,
-          manifest: dict | None = None) -> dict:
+          manifest: dict | None = None, create: bool = False) -> dict:
     """Places by the reference scan, the model's markers or its known holds; without any, an old placement is removed.
-    A refusal stops the run. `manifest`: the scan's, for the holds' ICP start."""
-    if inputs(out, reference, wall_model, by_markers, known) is None:
+    `create`: nothing to place, the facets found in this scan become the model. A refusal stops the run.
+    `manifest`: the scan's, for the holds' ICP start."""
+    if inputs(out, reference, wall_model, by_markers, known, create) is None:
         clear(out)
         return {"placed": False}
     try:
+        if create:
+            return run.by_scan(out)
         if reference:
             numbers = run.by_reference(out, reference, load_surfaces(out))
             mark_used(reference, out)

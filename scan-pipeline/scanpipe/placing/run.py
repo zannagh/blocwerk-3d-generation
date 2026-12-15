@@ -112,6 +112,24 @@ def by_reference(out: Path, reference: Path, surfaces) -> dict:
     return finish(d, "reference scan", fit)
 
 
+def by_scan(out: Path) -> dict:
+    """A create job: the model the `facets` stage found in this scan becomes place/model.json as it is, with its exact
+    placement; nothing is fitted, so nothing can be refused."""
+    d = out / "place"
+    d.mkdir(exist_ok=True)
+    found = out / "facets"
+    missing = [name for name in ("model.json", "placement.json") if not (found / name).is_file()]
+    if missing:
+        raise SystemExit(f"[place] the scan's own model is missing: facets/{', facets/'.join(missing)}; "
+                         "run again from `facets`")
+
+    def fit():
+        (d / "model.json").write_bytes((found / "model.json").read_bytes())
+        M = np.array(json.loads((found / "placement.json").read_text(encoding="utf-8"))["model_to_world"])
+        return M, {"facets": len(facets_of(marker_fit.load_document(d / "model.json")))}
+    return finish(d, "scan", fit)
+
+
 def load(out: Path) -> tuple[np.ndarray, dict] | None:
     """The placement this scan has, or None."""
     path = out / "place" / "placement.json"

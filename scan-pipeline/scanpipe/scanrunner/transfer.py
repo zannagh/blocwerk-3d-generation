@@ -14,7 +14,7 @@ from .errors import Stopped, Transient
 
 log = logging.getLogger("scan-runner")
 TRIES = 8
-BUNDLE_NAMES = ("job.json", "model.json")
+BUNDLE_NAMES = ("job.json", "model.json")  # a create job's bundle has no model.json
 
 
 class Progress:
@@ -46,7 +46,7 @@ def retried(action, what: str, stop, tries: int = TRIES, longest: float = 60.0):
 
 
 def unpack_bundle(archive: Path, target: Path):
-    """job.json and model.json, nothing else, as plain files."""
+    """job.json and model.json (none for a create job), nothing else, as plain files."""
     target.mkdir(parents=True, exist_ok=True)
     try:
         bundle = zipfile.ZipFile(archive)
@@ -54,10 +54,12 @@ def unpack_bundle(archive: Path, target: Path):
         raise fmt.JobError(f"the job bundle is no zip: {error}") from error
     with bundle:
         names = [n for n in bundle.namelist() if not n.endswith("/")]
-        if sorted(names) != sorted(BUNDLE_NAMES):
+        if sorted(names) not in (sorted(BUNDLE_NAMES), [fmt.JOB_FILE]):
             raise fmt.JobError(f"the job bundle holds {names}, not {list(BUNDLE_NAMES)}")
         for name in BUNDLE_NAMES:
-            (target / name).write_bytes(bundle.read(name))
+            (target / name).unlink(missing_ok=True)  # a model.json of an earlier job must not stay
+            if name in names:
+                (target / name).write_bytes(bundle.read(name))
 
 
 def sized(entry, what: str) -> tuple[int, str]:
