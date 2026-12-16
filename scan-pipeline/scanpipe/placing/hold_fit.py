@@ -16,15 +16,15 @@ from . import hold_match, hold_refine, hold_relief
 from .known_holds import KnownHolds
 from .marker_fit import main_facets
 from .refusal import require
-from .similarity import apply, inverse, parts, scale_check
+from .similarity import apply, inverse, parts
 
 MIN_KNOWN, MIN_KNOWN_MAIN = 12, 8  # holds with a facet position the wall must have
 MIN_MATCHED, MIN_MATCHED_MAIN = 12, 8  # holds found again in the scan
-MIN_MATCHED_SHARE = 0.10  # of the main wall's known holds. A reset wall matches by chance: 53 holds per m^2 (The
+MIN_MATCHED_SHARE = 0.10  # of the main wall's known holds, below: a warning. A reset wall matches by chance: 53 holds per m^2 (The
 # Attic) in a 12 mm gate give 2.4 %; scan 3 matched 19 % (the relief shows about 2/3 of the holds, positions scatter
 # about 10 mm)
 MIN_VOTES, MIN_LEAD = 6.0, 1.5  # support of the main wall's slide, and its lead over another slide
-MEDIAN_MM, P90_MM = 8.0, 15.0  # left-out holds in plane on the main wall: the marker fit's limits
+MEDIAN_MM, P90_MM = 8.0, 15.0  # left-out holds in plane on the main wall, above: a warning
 MIN_SPREAD_M = 0.5
 FIRST_GATE, GATE = 0.015, 0.012  # m: pairing after the vote, then after each refit
 REPAIRS = 3
@@ -154,22 +154,23 @@ def judge(M, M0, cold, surface, holds, on_main, numbers, scale=True) -> dict:
     return numbers
 
 
-def decide(n: dict):
-    p50, p90, _ = n["left_out_in_plane_mm_p50_p90_max"]
+def decide(n: dict) -> list[str]:
+    """Too few holds found again is a refusal: there is nothing to place by. The quality limits are warnings (codes,
+    see accuracy.WARNINGS); the left-out error feeds the accuracy figure instead of refusing."""
     require([(n["holds_matched"] >= MIN_MATCHED, f"only {n['holds_matched']} holds found again in the scan "
               f"(limit {MIN_MATCHED})"),
              (n["main_holds_matched"] >= MIN_MATCHED_MAIN, f"only {n['main_holds_matched']} holds of the main wall found "
-              f"again (limit {MIN_MATCHED_MAIN})"),
-             (n["main_matched_share"] >= MIN_MATCHED_SHARE, f"only {n['main_matched_share']:.0%} of the main wall's "
-              f"holds found again (limit {MIN_MATCHED_SHARE:.0%}): holds reset since this generation?"),
-             (min(n["main_spread_m"]) >= MIN_SPREAD_M, "the matched holds on the main wall lie almost in one line"),
-             scale_check(n["scale"]),
-             (p50 <= MEDIAN_MM, f"left-out holds miss by {p50} mm (limit {MEDIAN_MM:.0f})"),
-             (p90 <= P90_MM, f"one in ten left-out holds misses by over {p90} mm (limit {P90_MM:.0f})")], n)
+              f"again (limit {MIN_MATCHED_MAIN})")], n)
+    p50, p90, _ = n["left_out_in_plane_mm_p50_p90_max"]
+    soft = [(n["main_matched_share"] < MIN_MATCHED_SHARE, "few-holds-found"),
+            (min(n["main_spread_m"]) < MIN_SPREAD_M, "holds-in-one-line"),
+            (p50 > MEDIAN_MM or p90 > P90_MM, "left-out-high")]
+    return [code for failed, code in soft if failed]
 
 
 def fit(doc: dict, known: KnownHolds, scan: Scan, M0: np.ndarray, scale: bool = False) -> tuple[np.ndarray, dict]:
-    """(model metres to scan world, numbers), or PlacementRefused. M0: the facets' ICP placement with its size.
+    """(model metres to scan world, numbers with `warnings`), or PlacementRefused. M0: the facets' ICP placement with
+    its size.
 
     The size stays M0's unless `scale`: the holds then fix position and turn only. On scan 3 the size-free ICP had the
     markers' size to 0.003 %, while holds pulled it 0.2 % off (their stored positions carry a few mm of offset that
@@ -196,5 +197,5 @@ def fit(doc: dict, known: KnownHolds, scan: Scan, M0: np.ndarray, scale: bool = 
     require([(len(pairs) >= MIN_MATCHED, f"only {len(pairs)} holds found again in the scan (limit {MIN_MATCHED})")],
             numbers)
     judge(M, M0, cold, surface, matched(facets, kf, P, found, pairs), on_main, numbers, scale)
-    decide(numbers)
+    numbers["warnings"] = decide(numbers)
     return M, numbers

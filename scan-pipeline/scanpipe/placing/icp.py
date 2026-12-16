@@ -42,9 +42,10 @@ def w_of(d, reach):
     return (1 - (d / reach) ** 2) ** 2
 
 
-def match(p, n, target, target_normals, M: np.ndarray, stats: dict | None = None) -> np.ndarray:
-    """M refined so that the points p lie on the target surface; M unchanged where too little meets. `stats`, when
-    given, gets `steps` (taken) and `stopped` (True when a round found under MIN_PAIRS pairs and the rest was skipped)."""
+def match(p, n, target, target_normals, M: np.ndarray, stats: dict | None = None, scale: bool = True) -> np.ndarray:
+    """M refined so that the points p lie on the target surface; M unchanged where too little meets; its size kept
+    unless `scale`. `stats`, when given, gets `steps` (taken) and `stopped` (True when a round found under MIN_PAIRS
+    pairs and the rest was skipped)."""
     tree = cKDTree(target)
     if stats is not None:
         stats.update(steps=0, stopped=False)
@@ -58,5 +59,5 @@ def match(p, n, target, target_normals, M: np.ndarray, stats: dict | None = None
             if stats is not None:
                 stats["steps"] += 1
             w = w_of(d[ok], reach)
-            M = step(x[ok], target[j[ok]], target_normals[j[ok]], w) @ M
+            M = step(x[ok], target[j[ok]], target_normals[j[ok]], w, scale) @ M
     return M

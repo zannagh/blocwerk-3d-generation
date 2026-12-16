@@ -27,3 +27,8 @@ def plane_checks(numbers: dict) -> list:
              f"the main wall is turned by {numbers['main_plane_deg']} degrees against the scanned surface"),
             (abs(numbers["main_plane_mm"]) <= MAX_PLANE_MM,
              f"the main wall is {numbers['main_plane_mm']} mm off the scanned surface")]
+
+
+def plane_warnings(numbers: dict) -> list[str]:
+    """For a placement by holds the plane check is a warning: the holds fixed the placement, the plane only judges it."""
+    return [] if all(ok for ok, _ in plane_checks(numbers)) else ["main-plane-off"]

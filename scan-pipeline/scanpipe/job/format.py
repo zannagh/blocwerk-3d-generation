@@ -176,13 +176,16 @@ def same_id(a, b) -> bool:
     return isinstance(a, str) and isinstance(b, str) and a.lower() == b.lower()
 
 
-def result_doc(job: Job, pipeline_version: str, files: list[dict]) -> dict:
+def result_doc(job: Job, pipeline_version: str, files: list[dict], placement: dict | None = None) -> dict:
     """result.json: whose result this is, what made it, and every file in the zip ({name, bytes, sha256}). An update
-    names the job's model; a create job the model it made (place/model.json, which has no id yet) and says that the
-    scan is the wall's reference, not placed on anything."""
+    names the job's model and, when given, how well the scan was placed on it (`placement`: method, accuracyMm, grade,
+    warnings, tips, sizeVsModel); a create job the model it made (place/model.json, which has no id yet) and says that
+    the scan is the wall's reference, not placed on anything."""
     doc = {"schema": RESULT_FORMAT, "jobId": job.job_id, "scanId": job.scan_id,
            "model": {"id": job.model_id, "sha256": job.model_sha256}, "pipelineVersion": pipeline_version[:200],
            "files": files}
+    if placement is not None and not job.create:
+        doc["placement"] = placement
     if job.create:
         made = next((f for f in files if f["name"] == CREATED_MODEL), None)
         if made is None:
