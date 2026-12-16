@@ -104,10 +104,12 @@ def test_bad_holds_are_refused(wall, scanned, name, change, reason):
     assert reason in " ".join(refused.value.reasons), name
 
 
-def test_a_size_off_by_three_percent_is_refused(wall):
+def test_a_size_off_by_three_percent_is_placed_at_that_size(wall):
+    """The size is the ICP start's; the holds do not judge it (the size report does)."""
     S = similarity(scale=1.03)
-    with pytest.raises(PlacementRefused, match="size differs"):
-        place(hold_fit.Scan(*sh.scan(S, wall)), sh.known(wall), slid(S))  # the sized ICP start found that size
+    M, numbers = place(hold_fit.Scan(*sh.scan(S, wall)), sh.known(wall), slid(S))  # the sized ICP start found that size
+    assert parts(M)[0] == pytest.approx(1.03, abs=1e-6) and numbers["warnings"] == []
+    assert error_mm(M, S) < 3
 
 
 def test_known_holds_skip_entries_without_a_position():

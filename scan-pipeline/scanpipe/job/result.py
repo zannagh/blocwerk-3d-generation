@@ -124,6 +124,13 @@ def check(out: Path, job: fmt.Job, names: list[str], model: Path | None, placed_
         raise ResultError(f"{len(names) + 1} entries: the server takes at most {fmt.MAX_ENTRIES}")
 
 
+def placement_report(out: Path) -> dict | None:
+    """The `place` stage's report of how well the scan was placed (placing/accuracy.py), or None when the placement
+    has none (an output of an older pipeline)."""
+    path = out / "place" / "placement.json"
+    return json.loads(path.read_text(encoding="utf-8")).get("report") if path.is_file() else None
+
+
 def build(out: Path, job: fmt.Job, model: Path | None, pipeline_version: str, dest: Path,
           placed_with: Path | None = None) -> dict:
     """Writes the zip to `dest` and returns its result.json. `model` is the bundle's model file (None for a create
@@ -133,7 +140,7 @@ def build(out: Path, job: fmt.Job, model: Path | None, pipeline_version: str, de
     files = [{"name": name, "bytes": (out / name).stat().st_size, "sha256": sha256(out / name)} for name in names]
     if sum(f["bytes"] for f in files) > fmt.MAX_UNPACKED:
         raise ResultError(f"the files come to more than the {fmt.MAX_UNPACKED >> 30} GiB the server unpacks")
-    doc = fmt.result_doc(job, pipeline_version, files)
+    doc = fmt.result_doc(job, pipeline_version, files, placement_report(out))
     partial = dest.with_name(dest.name + ".part")
     with zipfile.ZipFile(partial, "w", allowZip64=True) as archive:
         archive.writestr(fmt.RESULT_FILE, json.dumps(doc, indent=1), compress_type=zipfile.ZIP_DEFLATED)

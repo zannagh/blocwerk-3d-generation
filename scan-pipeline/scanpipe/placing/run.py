@@ -1,5 +1,6 @@
 """Stage `place`: puts an existing wall model into this scan; writes place/placement.json (model metres to scan world,
-size included) and the numbers behind the decision. A refused scan leaves place/refused.json and stops the run."""
+size included), the numbers behind the decision and, for a placement on a stored model, its `report` (accuracy.py:
+accuracy, grade, warnings, tips, size against the model). A refused scan leaves place/refused.json and stops the run."""
 
 import json
 from pathlib import Path
@@ -13,10 +14,10 @@ from ..evaluation import markers as detection
 from ..facets import facets_of
 from ..findfacets import planes
 from ..findfacets.run import load_surfaces, sample
-from . import gravity, hold_fit, known_holds, marker_fit, scan_match, start
+from . import accuracy, gravity, hold_fit, known_holds, marker_fit, scan_match, start
 from .reference import CLOUD_CELL, Reference
 from .refusal import PlacementRefused, require
-from .surface_check import plane_checks, plane_numbers
+from .surface_check import plane_checks, plane_numbers, plane_warnings
 
 DETECTIONS = "marker-detections.pkl"  # made again on every placement: keyframes may have changed
 RELIEF_SAMPLES = 3_000_000  # surface points for the holds' relief: about 5 mm apart on a room-sized mesh
@@ -35,8 +36,26 @@ def on_scanned_surface(main, M, points, numbers: dict):
     require(plane_checks(numbers), numbers)
 
 
+def main_size_mm(doc: dict) -> tuple[float, float]:
+    """The stored main wall's (width, height) in millimetres."""
+    main = marker_fit.main_facet(doc)
+    return (main.a1 - main.a0) * 1000, (main.b1 - main.b0) * 1000
+
+
+def made_from_scan(doc: dict) -> bool:
+    """A model the scan pipeline made (create job): its size is the scan's own, so later scans keep it."""
+    return doc.get("world", {}).get("scaleSource") == "lidar"
+
+
+def reported(numbers: dict, report: dict) -> dict:
+    """The numbers with the placement's report, which result.json carries; told in the log."""
+    print(accuracy.told(report))
+    return {**numbers, "report": report}
+
+
 def finish(d: Path, method: str, fit) -> dict:
-    """Runs `fit` and writes its result; an earlier result never survives a refusal."""
+    """Runs `fit` and writes its result; an earlier result never survives a refusal. A `report` among the numbers
+    is written next to them."""
     placement, refused = d / "placement.json", d / "refused.json"
     for old in (placement, refused, d / "model.json", d / DETECTIONS):
         old.unlink(missing_ok=True)
@@ -46,8 +65,9 @@ def finish(d: Path, method: str, fit) -> dict:
         refused.write_text(json.dumps({"method": method, "reasons": e.reasons, "numbers": e.numbers}, indent=1),
                            encoding="utf-8")
         raise
-    placement.write_text(json.dumps({"method": method, "model_to_world": M.tolist(), "numbers": numbers}, indent=1),
-                         encoding="utf-8")
+    report = numbers.pop("report", None)
+    placement.write_text(json.dumps({"method": method, "model_to_world": M.tolist(), "numbers": numbers,
+                                     **({"report": report} if report else {})}, indent=1), encoding="utf-8")
     return {"method": method, **numbers}
 
 
@@ -62,6 +82,7 @@ def by_markers(out: Path, wall_model: Path) -> dict:
         corners, cameras = marker_fit.scan_corners(dets, out / "poses.json", {m["id"] for m in doc["markers"]})
         M, numbers = marker_fit.fit(doc, corners, cameras)
         on_scanned_surface(marker_fit.main_facet(doc), M, planes.thin(*sample(out), CLOUD_CELL)[0], numbers)
+        numbers = reported(numbers, accuracy.by_markers(numbers, *main_size_mm(doc)))
         return M, {**numbers, "lean_deg_markers_then_phone": angles_from_phone(d, wall_model, M)}
     return finish(d, "markers", fit)
 
@@ -75,13 +96,24 @@ def dense_sample(out: Path) -> np.ndarray:
 
 def icp_start(out: Path, doc: dict, manifest: dict, points, normals) -> tuple[np.ndarray, dict]:
     """The facets placed on the surface without markers: rigid ICP from a coarse search, then ICP with the size free
-    (start.py: refused when either fails). Planes, angles and size come out right; along a wide flat wall it can slide
-    by centimetres."""
+    (start.py: refused when either fails; a model made from a scan keeps its size). Planes, angles and size come out
+    right; along a wide flat wall it can slide by centimetres."""
     facets = facets_of(doc)
     mesh = o3d.io.read_triangle_mesh(str(out / "surface" / "mesh.ply"))
     rigid, numbers = start.rigid_or_refused(facet_fit.fit, facets, mesh, manifest,
                                             np.load(out / "keyframe-poses.npz")["c2w"])
-    return start.checked(rigid, numbers, facets, points, normals)
+    return start.checked(rigid, numbers, facets, points, normals, keep_size=made_from_scan(doc))
+
+
+def holds_warnings(numbers: dict) -> list[str]:
+    """The placement's warnings in accuracy.WARNINGS' order: the holds', the plane's and the size's (a kept size whose
+    check failed among them)."""
+    found = set(numbers.get("warnings", [])) | set(plane_warnings(numbers))
+    found |= {code for code in ("size-unpinned", "size-unconfirmed", "size-check-failed")
+              if numbers.get(code.replace("-", "_"))}
+    if numbers.get("size_kept"):
+        found -= {"size-unpinned"}  # the size is the model's own scan size, not fitted
+    return [code for code in accuracy.WARNINGS if code in found]
 
 
 def by_holds(out: Path, wall_model: Path, known: Path, manifest: dict) -> dict:
@@ -96,7 +128,9 @@ def by_holds(out: Path, wall_model: Path, known: Path, manifest: dict) -> dict:
         M0, start = icp_start(out, doc, manifest, points, normals)
         M, numbers = hold_fit.fit(doc, holds, hold_fit.Scan(dense_sample(out), points, normals), M0)
         numbers.update(start)
-        on_scanned_surface(marker_fit.main_facet(doc), M, points, numbers)
+        numbers.update(plane_numbers(marker_fit.main_facet(doc), M, points))
+        numbers["warnings"] = holds_warnings(numbers)
+        numbers = reported(numbers, accuracy.by_holds(numbers, numbers["warnings"], *main_size_mm(doc)))
         return M, {**numbers, "lean_deg_markers_then_phone": angles_from_phone(d, wall_model, M)}
     return finish(d, "holds", fit)
 
