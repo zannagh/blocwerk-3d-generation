@@ -20,9 +20,9 @@ from .similarity import apply, inverse, parts
 
 MIN_KNOWN, MIN_KNOWN_MAIN = 12, 8  # holds with a facet position the wall must have
 MIN_MATCHED, MIN_MATCHED_MAIN = 12, 8  # holds found again in the scan
-MIN_MATCHED_SHARE = 0.10  # of the main wall's known holds, below: a warning. A reset wall matches by chance: 53 holds per m^2 (The
-# Attic) in a 12 mm gate give 2.4 %; scan 3 matched 19 % (the relief shows about 2/3 of the holds, positions scatter
-# about 10 mm)
+MIN_MATCHED_SHARE = 0.10  # of the main wall's known holds, below: a warning. A reset wall matches by chance: 53
+# holds per m^2 (The Attic) in a 12 mm gate give 2.4 %; scan 3 matched 19 % (the relief shows about 2/3 of the
+# holds, positions scatter about 10 mm)
 MIN_VOTES, MIN_LEAD = 6.0, 1.5  # support of the main wall's slide, and its lead over another slide
 MEDIAN_MM, P90_MM = 8.0, 15.0  # left-out holds in plane on the main wall, above: a warning
 MIN_SPREAD_M = 0.5
@@ -147,7 +147,8 @@ def judge(M, M0, cold, surface, holds, on_main, numbers, scale=True) -> dict:
                     "main_spread_m": spread_m(holds.P[on_main]), "scale": round(parts(M)[0], 5),
                     "moved_from_icp_start_mm_p50_max": [round(float(np.median(moved)), 1), round(float(moved.max()), 1)]})
     if not scale:  # reported only: holds paired under a wrong size cannot show it (scan 3: a start at 1.0 refits to
-        # 0.99823, 0.18 % off, while its sheets were 29 mm off); the size is guarded on the ICP side (start.py)
+        # 0.99823, 0.18 % off, while its sheets were 29 mm off); the size comes from the facets' ICP and is checked
+        # there (start.py: refused beyond 1 % off the stored model; kept at 1.0 on a model made from a scan)
         free = parts(hold_refine.refine(M, surface, holds, scale=True))[0]
         numbers.update({"scale_holds_free": round(free, 5),
                         "scale_holds_vs_kept_pct": round(abs(free / parts(M)[0] - 1) * 100, 3)})

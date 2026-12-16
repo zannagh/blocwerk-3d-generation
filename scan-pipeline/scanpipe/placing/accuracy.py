@@ -5,7 +5,8 @@ as its `placement` block (blocwerk-scan-result/1).
 A = sqrt(p90^2 + size^2), rounded to 0.5 mm:
 - p90: the main wall's left-out holds in plane, 90 % mark (hold_fit.judge);
 - size: how far the holds' own size would move the wall's ends, |scale_holds_vs_kept_pct| / 100 x half the main
-  wall's width; at least SIZE_UNPINNED_FLOOR of half the width when no opposing pair pins the size.
+  wall's width. When no opposing pair pins a size taken from the ICP, at least how far that size is off the stored
+  model (|start_scale - 1|), and at least SIZE_UNPINNED_FLOOR: nothing confirms which of the two is right.
 On the scans so far A was 11.5 to 12.5 mm while the real error against the sheets was 9 to 14 mm (p90).
 
 Grade: good A <= GOOD_MM, fair up to FAIR_MM, poor above; any warning in POOR_WARNINGS makes it poor whatever A is.
@@ -29,6 +30,7 @@ WARNINGS = {
     "size-unpinned": ("film-wall-ends", "Film both ends of the wall and the walls beside it."),
     "left-out-high": ("move-slowly", "Move slowly, in steady light, with no one climbing."),
     "main-plane-off": ("floor-in-view", "Start with the floor and kickboard in view."),
+    "size-check-failed": ("film-wall-ends", "Film both ends of the wall and the walls beside it."),
 }
 POOR_WARNINGS = {"few-holds-found", "holds-in-one-line", "main-plane-off", "size-unconfirmed"}
 TIPS = dict(WARNINGS.values())
@@ -44,7 +46,7 @@ def accuracy_mm(numbers: dict, half_width_mm: float) -> float:
     p90 = float(numbers["left_out_in_plane_mm_p50_p90_max"][1])
     share = abs(float(numbers.get("scale_holds_vs_kept_pct", 0.0))) / 100
     if numbers.get("size_unpinned") and not numbers.get("size_kept"):  # a kept size was not fitted to pin
-        share = max(share, SIZE_UNPINNED_FLOOR)
+        share = max(share, abs(float(numbers.get("start_scale", 1.0)) - 1), SIZE_UNPINNED_FLOOR)
     return round_half(math.hypot(p90, share * half_width_mm))
 
 
@@ -68,17 +70,18 @@ def size_vs_model(scale: float, width_mm: float, height_mm: float) -> dict:
             "heightMm": [round(height_mm), round(height_mm * scale)]}
 
 
-def report(method: str, accuracy: float, warnings: list[str], size: dict) -> dict:
-    """The `placement` block of result.json."""
+def report(method: str, accuracy: float, warnings: list[str], size: dict | None) -> dict:
+    """The `placement` block of result.json; without `sizeVsModel` when there is no size to report."""
     grade = grade_of(accuracy, warnings)
     return {"method": method, "accuracyMm": accuracy, "grade": grade, "warnings": list(warnings),
-            "tips": tips_for(grade, warnings), "sizeVsModel": size}
+            "tips": tips_for(grade, warnings), **({"sizeVsModel": size} if size else {})}
 
 
 def by_holds(numbers: dict, warnings: list[str], width_mm: float, height_mm: float) -> dict:
-    """A placement by holds; the size reported is the one the facets' ICP measured, also when the placement kept the
-    model's own size (a model made from a scan)."""
-    size = size_vs_model(numbers.get("start_scale", numbers["scale"]), width_mm, height_mm)
+    """A placement by holds; the size reported is the one the placement fitted (1.0 when it kept the model's own size,
+    a model made from a scan). No size report when the size-free check of a kept size failed (start.py)."""
+    failed = numbers.get("size_check_failed")
+    size = None if failed else size_vs_model(numbers["scale"], width_mm, height_mm)
     return report("holds", accuracy_mm(numbers, width_mm / 2), warnings, size)
 
 

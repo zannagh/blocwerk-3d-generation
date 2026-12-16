@@ -30,5 +30,6 @@ def plane_checks(numbers: dict) -> list:
 
 
 def plane_warnings(numbers: dict) -> list[str]:
-    """For a placement by holds the plane check is a warning: the holds fixed the placement, the plane only judges it."""
+    """For a placement by holds the plane check is a warning: the holds fixed the placement, the plane only judges
+    it."""
     return [] if all(ok for ok, _ in plane_checks(numbers)) else ["main-plane-off"]

@@ -12,16 +12,18 @@ from scanpipe.placing import accuracy, run
 
 def numbers(p90=11.2, size_pct=0.1, unpinned=False, **more):
     return {"left_out_in_plane_mm_p50_p90_max": [6.0, p90, 30.0], "scale_holds_vs_kept_pct": size_pct,
-            "size_unpinned": unpinned, "scale": 0.995, "start_scale": 0.99516, **more}
+            "size_unpinned": unpinned, "scale": 0.99516, "start_scale": 0.99516, **more}
 
 
-@pytest.mark.parametrize("p90,size_pct,unpinned,raw", [
-    (11.2, 0.1, False, 11.48),  # scan 3 as stored: 0.1 % of half a 5 m wall
-    (11.3, 0.128, False, 11.74),  # the null test
-    (10.8, 0.0, True, 12.48),  # unpinned: at least 0.25 % of half the width
+@pytest.mark.parametrize("p90,size_pct,unpinned,start_scale,raw", [
+    (11.2, 0.1, False, 0.99516, 11.48),  # scan 3 as stored: 0.1 % of half a 5 m wall
+    (11.3, 0.128, False, 0.99516, 11.74),  # the null test
+    (10.8, 0.0, True, 0.9995, 12.48),  # unpinned: at least 0.25 % of half the width
+    (10.8, 0.0, True, 0.99516, 16.22),  # unpinned: at least the size's distance from the stored model's
 ])
-def test_the_accuracy_is_the_root_sum_square_of_the_left_out_p90_and_the_size_term(p90, size_pct, unpinned, raw):
-    a = accuracy.accuracy_mm(numbers(p90, size_pct, unpinned), 2500.0)
+def test_the_accuracy_is_the_root_sum_square_of_the_left_out_p90_and_the_size_term(p90, size_pct, unpinned,
+                                                                                   start_scale, raw):
+    a = accuracy.accuracy_mm(numbers(p90, size_pct, unpinned, start_scale=start_scale), 2500.0)
     assert a == accuracy.round_half(raw) and a == pytest.approx(raw, abs=0.25)
 
 
@@ -52,9 +54,9 @@ def test_the_size_report_is_the_stored_main_wall_against_the_scans():
         "scale": 0.99516, "widthMm": [5000, 4976], "heightMm": [3500, 3483]}
 
 
-def test_a_placement_by_holds_reports_the_icps_size_also_when_it_kept_the_models():
-    block = accuracy.by_holds(numbers(size_kept=True, scale=1.0, start_scale=1.006), [], 5000.0, 3500.0)
-    assert block["sizeVsModel"]["scale"] == 1.006 and block["method"] == "holds"
+def test_a_placement_by_holds_reports_the_size_it_fitted():
+    block = accuracy.by_holds(numbers(), [], 5000.0, 3500.0)
+    assert block["sizeVsModel"]["scale"] == 0.99516 and block["method"] == "holds"
 
 
 def test_warnings_come_from_the_holds_the_plane_and_the_size_in_a_fixed_order():
@@ -95,7 +97,7 @@ def result_with(tmp_path, report, **changes):
 def test_result_json_carries_the_placement_block(tmp_path):
     doc = result_with(tmp_path, poor_block())
     block = doc["placement"]
-    assert block["method"] == "holds" and block["grade"] == "poor" and block["accuracyMm"] == 25.0
+    assert block["method"] == "holds" and block["grade"] == "poor" and block["accuracyMm"] == 27.0
     assert block["warnings"] == ["size-unpinned", "few-holds-found"]
     assert block["tips"] == ["film-closer", "film-wall-ends"]
     assert block["sizeVsModel"] == {"scale": 0.99516, "widthMm": [5000, 4976], "heightMm": [3500, 3483]}

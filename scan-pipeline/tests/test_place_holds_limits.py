@@ -123,8 +123,10 @@ def test_a_start_with_the_scans_size_passes_and_says_which_facets_carry_it():
     assert set(numbers["start_scale_without_facet"]) == {"0", "1", "3", "7"}
 
 
-def test_a_start_whose_size_is_off_the_models_places_at_the_scans_size_and_reports_it():
-    """Pinned by an opposing pair, 1.5 % off the stored model (a model from rough numbers): placed, reported."""
+def test_once_a_size_off_the_model_is_allowed_it_places_at_the_scans_size_and_reports_it(monkeypatch):
+    """Pinned by an opposing pair, 1.5 % off the stored model (a model from rough numbers): refused for now
+    (test_place_size_check.py); with the refusal turned off, placed and reported."""
+    monkeypatch.setattr(start, "REFUSE_SIZE_OFF_MODEL", False)
     _, points, normals = sh.scan(similarity(scale=0.985), sh.holds())
     M, numbers = start_on(points, normals)
     assert parts(M)[0] == pytest.approx(0.985, abs=1e-3)
@@ -183,7 +185,8 @@ def test_without_an_opposing_pair_a_poorly_converged_start_is_refused(fit):
     assert len(refused.value.reasons) == 1
 
 
-def test_without_an_opposing_pair_a_size_outside_the_bound_places_but_is_unconfirmed():
+def test_once_allowed_a_size_outside_the_bound_without_an_opposing_pair_places_but_is_unconfirmed(monkeypatch):
+    monkeypatch.setattr(start, "REFUSE_SIZE_OFF_MODEL", False)
     _, points, normals = sh.scan(similarity(scale=0.985), sh.holds(), partly=SLIVER)
     M, numbers = start_on(points, normals)
     assert parts(M)[0] == pytest.approx(0.985, abs=2e-3)

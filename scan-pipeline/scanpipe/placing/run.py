@@ -106,9 +106,11 @@ def icp_start(out: Path, doc: dict, manifest: dict, points, normals) -> tuple[np
 
 
 def holds_warnings(numbers: dict) -> list[str]:
-    """The placement's warnings in accuracy.WARNINGS' order: the holds', the plane's and the size's."""
+    """The placement's warnings in accuracy.WARNINGS' order: the holds', the plane's and the size's (a kept size whose
+    check failed among them)."""
     found = set(numbers.get("warnings", [])) | set(plane_warnings(numbers))
-    found |= {code for code in ("size-unpinned", "size-unconfirmed") if numbers.get(code.replace("-", "_"))}
+    found |= {code for code in ("size-unpinned", "size-unconfirmed", "size-check-failed")
+              if numbers.get(code.replace("-", "_"))}
     if numbers.get("size_kept"):
         found -= {"size-unpinned"}  # the size is the model's own scan size, not fitted
     return [code for code in accuracy.WARNINGS if code in found]
