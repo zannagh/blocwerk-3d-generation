@@ -96,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
     def route_post(self):
         data, base = self.body(), f"/api/runners/jobs/{JOB}"
         if self.path == "/api/runners/hello":
-            return self.reply(200, json.dumps({"runnerId": "r1", "name": "pc", "pollSeconds": 25}).encode())
+            return self.reply(200, json.dumps({"runnerId": "r1", "name": "gpu-host", "pollSeconds": 25}).encode())
         if self.path == "/api/runners/claim":
             if self.state.claims <= 0:
                 return self.reply(204)

@@ -16,13 +16,13 @@ Scan data, wall models and every image of the wall are private and never go into
 ```sh
 uv venv --python 3.12 venv
 VIRTUAL_ENV=venv uv pip install -e .
-venv/bin/scan-process <package-dir> --out <dir> [--gpu-pc] [--wall-model model.json] [--ground-truth <attic-model-dir>] [--photos <file or folder> ...]
+venv/bin/scan-process <package-dir> --out <dir> [--gpu-host] [--wall-model model.json] [--ground-truth <wall-model-dir>] [--photos <file or folder> ...]
 ```
 
 | Option | Meaning |
 |---|---|
-| `--gpu-pc` | Run COLMAP (SfM and patch-match MVS) on the GPU PC over `ssh pc`. Without it SfM runs on the local CPU (slow: about 3 s per keyframe for features) and the dense stage is skipped (patch match needs CUDA); the surface is then LiDAR only. |
-| `--colmap-image` | Run COLMAP (SfM, patch-match MVS and the `surface` stage's Poisson mesher) in this CUDA Docker image on this machine, for Linux or a WSL distro (`docker.exe` of Docker Desktop is used when the distro has no `docker`; `SCAN_DOCKER` names another client). Needs the NVIDIA runtime. The image is not pulled: `docker pull colmap/colmap:<tag>` first (checked: the options used exist in `20261109.9263`, COLMAP 4.3.0.dev0). Each job's files go into its own volume. |
+| `--gpu-host` | Run COLMAP (SfM and patch-match MVS) on the GPU host over `ssh gpu-host`. Without it SfM runs on the local CPU (slow: about 3 s per keyframe for features) and the dense stage is skipped (patch match needs CUDA); the surface is then LiDAR only. |
+| `--colmap-image` | Run COLMAP (SfM, patch-match MVS and the `surface` stage's Poisson mesher) in this CUDA Docker image on this machine, for Linux or a Linux distro on Windows (`docker.exe` of Docker Desktop is used when the distro has no `docker`; `SCAN_DOCKER` names another client). Needs the NVIDIA runtime. The image is not pulled: `docker pull colmap/colmap:<tag>` first (checked: the options used exist in `20261109.9263`, COLMAP 4.3.0.dev0). Each job's files go into its own volume. |
 | `--wall-model` | The wall's geometry model (`model.json` from the web app). Its facets define the orthophotos. Without it the `facets` stage finds the wall's surfaces in the scan. |
 | `--place-by-markers` | With `--wall-model`: the `place` stage places that model in this scan by its marker sheets (size adjusted). The angles then come from the phone's up. A doubtful fit stops the run. |
 | `--place-by-holds` | With `--wall-model`, instead of `--place-by-markers`: the `place` stage places that model by the wall's known holds (`blocwerk-known-holds/1`: `{"generation", "items": [{"id", "facet", "aMm", "bMm", "widthMm", "heightMm"}]}`, the centre in facet millimetres). It starts from the facets' ICP placement (refused when the ICP finds too little, or its size is over 1 % off the model's: the server's cameras do not yet allow a placement with a size, and the reason names the measured size; `start.REFUSE_SIZE_OFF_MODEL = False` turns this into a report, `size_off_model`, and without an opposing pair also `size_unconfirmed`, while a size that collapsed or blew up, beyond 50 % off, stays refused; when no two facets that face each other were both found, the size is taken only from a fit with fitness at least 0.50 and inlier RMSE at most 1.5 cm, and `place/placement.json` says `numbers.size_unpinned: true`; a model made from a scan, `world.scaleSource: lidar`, keeps its size 1.0 by a rigid ICP, refused when that ICP finds too little; the size-free ICP is then only a check, and one that stops early or collapses adds the warning `size-check-failed` and leaves the size report out), finds the holds in the surface's relief per facet (1 cm grid of the mean height over the facet plane, minus a 9 cm grey opening; one peak per hold, touching holds split by nearest peak), takes the slide along the main wall most holds agree on, pairs holds, and refits rotation and shift on holds (along their facet) and planes (point to plane) together; the size stays the ICP's (`hold_fit.fit(scale=True)` frees it: on scan 3 that pulled the size 0.2 % off and doubled the error). Optional `offsetsMm` (`{facet: [a, b]}`) is the wall's calibration, learnt once from a scan placed by markers (`placing/hold_calibration.py`) and added to the stored positions. Refused with fewer than 12 holds known or found again (8 on the main wall) or an unclear slide: nothing to place by. The quality limits are warnings in the placement's `report` (`placing/accuracy.py`): under 10 % of the main wall's holds found again (`few-holds-found`; a reset wall matches about 2 % by chance), matched holds in one line (`holds-in-one-line`), left-out holds on the main wall over 8 mm (median) / 15 mm (90 %) in plane (`left-out-high`), the main wall over 1° / 20 mm off the scanned surface (`main-plane-off`), and the size warnings above. The report's accuracy A is the root-sum-square of the left-out 90 % mark and the size term (the holds' own size against the kept one, when unpinned at least the ICP's size against the model's and at least 0.25 %, over half the main wall's width), rounded to 0.5 mm; grade good up to 15 mm, fair up to 20 mm, poor above or with any warning but `left-out-high` and `size-unpinned` (limits: `BLOCWERK_GRADE_GOOD_MM`, `BLOCWERK_GRADE_FAIR_MM`); tips for a poor grade; and the size the placement fitted against the stored main wall. |
@@ -30,14 +30,14 @@ venv/bin/scan-process <package-dir> --out <dir> [--gpu-pc] [--wall-model model.j
 | `--ground-truth` | Evaluation only: a marker-solved wall model directory (`model.json` with markers, `splat.json`, `files/*.spz`). Adds marker reprojection, revisit misregistration and surface/hold metrics to `stats.json`. Never used to compute poses, surface or orthophotos. |
 | `--photos` | Optional still photos of the wall (HEIC, JPEG, PNG; files or folders), e.g. wide-angle shots from where people stand. Registered into the scan, used as the colour and exposure reference of the panels, and each adds a level "photo view" panel. HEIC needs `pillow-heif` or macOS `sips`. |
 | `--from <stage>` / `--only <stage>` | Rerun from a stage / just one stage. Every finished stage leaves `<out>/.done/<stage>.json`; a plain rerun skips those. |
-| `--keep-remote` | Keep the job's files on the PC or in its Docker volume. |
+| `--keep-remote` | Keep the job's files on the GPU host or in its Docker volume. |
 
-`ffmpeg` must be on PATH. Locally COLMAP 4.2 must be on PATH (`brew install colmap`). On the PC the
-official portable COLMAP 4.2.1 CUDA build is expected in `C:\BlocwerkScans\tools\colmap` (nothing
-is installed); jobs live in `C:\BlocwerkScans\<scan>-<stage>` and are removed after the stage.
+`ffmpeg` must be on PATH. Locally COLMAP 4.2 must be on PATH (`brew install colmap`). On the GPU host the
+official portable COLMAP 4.2.1 CUDA build is expected in `C:\scan-work\tools\colmap` (`SCAN_GPU_ROOT` names another root; nothing
+is installed); jobs live in `C:\scan-work\<scan>-<stage>` and are removed after the stage.
 All ssh/scp calls share one ControlMaster connection (`~/.ssh/scanpipe-%C`); set
-`SCAN_PC_IDENTITY_AGENT` to the SSH agent socket when the key lives in an agent, and `SCAN_PC_HOST`
-when the host alias is not `pc`.
+`SCAN_GPU_IDENTITY_AGENT` to the SSH agent socket when the key lives in an agent, and `SCAN_GPU_HOST`
+when the host alias is not `gpu-host`.
 
 ## Tests
 
@@ -55,10 +55,10 @@ CI runs them on every pull request and on pushes to `experiments` and `main`
 | Stage | Where | What |
 |---|---|---|
 | `keyframes` | local | Scores every frame: gyro and pose-track motion blur in px (per-frame exposure), and a sharpness ratio (Laplacian energy at 960 px over 480 px). Keeps the best frame per 0.25 s under 4 px blur, then drops frames until the camera moved 4 cm or turned 3 degrees. Extracts them as full-resolution JPEGs. |
-| `sfm` | PC or local | COLMAP SIFT, pairs chosen from the ARKit poses (look-at points within 0.9 m and view directions within 55 degrees, plus sequential neighbours; ARKit drift is far below that radius, so loop closures across passes are found), matching with guided verification, global mapper. One shared `RADIAL` camera with focal and k1/k2 refined. |
+| `sfm` | GPU host or local | COLMAP SIFT, pairs chosen from the ARKit poses (look-at points within 0.9 m and view directions within 55 degrees, plus sequential neighbours; ARKit drift is far below that radius, so loop closures across passes are found), matching with guided verification, global mapper. One shared `RADIAL` camera with focal and k1/k2 refined. |
 | `poses` | local | Robust similarity of the SfM camera centres onto ARKit's (gravity and origin); scale from LiDAR depth against the SfM depth of triangulated points; outlier keyframes dropped; every other frame from ARKit's relative motion to its neighbouring keyframes, blended by time. |
 | `eval-poses` | local | `--ground-truth` only: ArUco detection in the keyframes, the model placed by one rigid (and one similarity) fit minimising corner reprojection, per-frame reprojection error; revisit misregistration on the main facet. |
-| `dense` | PC | Up to 700 sharp, spread-out keyframes; COLMAP undistortion at 2400 px, patch match with geometric consistency, fusion. |
+| `dense` | GPU host | Up to 700 sharp, spread-out keyframes; COLMAP undistortion at 2400 px, patch match with geometric consistency, fusion. |
 | `surface` | local | LiDAR TSDF (1 cm) with the refined poses; MVS points (2.5 mm grid, outliers removed) plus LiDAR samples where MVS has nothing within 2 cm; screened Poisson; trimmed where it leaves the data. |
 | `eval-surface` | local | `--ground-truth` only: per facet completeness, median/p90 distance, hold cells reproduced against the splat; LiDAR-only vs combined. |
 | `facets` | local | Only without `--wall-model`. Finds the flat surfaces in the surface mesh (RANSAC planes, hold layers joined to the plane behind them), leaves out floor, mats, volumes, room and what hardly any keyframe looks at or has no relief, keeps what joins the biggest surface along an edge, and cuts each outline at the folds with its neighbours. A surface without hold relief of its own that joins the wall (a room wall or the ceiling beside it, or a part of the main plane beyond its holds) is where the wall ends: left out, and an outline that folds into it by 15° or more is cut there. A kickboard (nearly vertical, over 1 m wide, at most 60 cm high and not higher above the floor, its top at the bottom of a kept surface it joins) is named "Kickboard", and its plane is fitted without its lowest 5 cm, where a mat leaning on it reads too far forward. Each outline edge says what ends it (`quality.scan.edges`): a fold into another wall surface, a plain surface (room wall, ceiling, floor), a depth jump (filmed past the edge, and the surface is not there), or the end of the scan (no keyframe looked past it: `sure: false`, and a warning says the wall may go on there). "Up" is ARKit's; x runs along the main surface, the origin is its bottom-left corner, millimetres are LiDAR's. |
@@ -154,13 +154,13 @@ scan-job pack  --bundle <job bundle dir> --work <job dir>
 ## Runner (`scan-runner`)
 
 Takes `process-scan` jobs from one or more Blocwerk instances and runs them on this machine with `scan-job`, one at a
-time across all of them. It runs inside the WSL distro on the PC (or on Linux), stdlib only.
+time across all of them. It runs on Linux, stdlib only.
 
 ```sh
-scan-runner --instance https://blocwerk.app=~/.config/scan-runner/prod.key \
-            --instance https://experimental.blocwerk.app=~/.config/scan-runner/exp.key \
+scan-runner --instance https://blocwerk.example=~/.config/scan-runner/prod.key \
+            --instance https://staging.blocwerk.example=~/.config/scan-runner/exp.key \
             --work-root ~/scan-jobs --colmap-image colmap/colmap:20261109.9263 \
-            [--busy-lock /mnt/c/BlocwerkScans/busy.lock] [--min-free-gb 60] [--once]
+            [--busy-lock <file>] [--min-free-gb 60] [--once]
 ```
 
 - Each `--instance URL=KEYFILE` is an instance and the file with this runner's `bwr_` key there. Keys are read from
@@ -187,7 +187,7 @@ scan-runner --instance https://blocwerk.app=~/.config/scan-runner/prod.key \
   fails just that job (not retried when the server's data cannot be used) and the runner goes on. A job the server
   takes away (404, 410) stops the pipeline and reports nothing. SIGTERM or Ctrl-C stops the pipeline (and its COLMAP
   containers) and hands the job back (`shutdown`, the number of finished stages as the checkpoint), also when the
-  pipeline got the same signal; the pipeline gets at most 45 s to stop, inside systemd's default `TimeoutStopSec` of 90 s. A PC switched
+  pipeline got the same signal; the pipeline gets at most 45 s to stop, inside systemd's default `TimeoutStopSec` of 90 s. A GPU host switched
   off mid-run: the lease runs out, the runner claims the job again after the restart and `scan-job` goes on from its
   last finished stage.
 - The work folder is removed once the result is delivered, when the job is over for good (410 "over") and when it

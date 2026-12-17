@@ -1,8 +1,8 @@
 """Where a closing panel really is, for scoring.
 
-The Attic model stores each side facet as a rectangle, but the panel only fills part of it, and for the
+The home wall model stores each side facet as a rectangle, but the panel only fills part of it, and for the
 right-hand panels most of that part lies behind the overhang plane (in the corner alcove), not in front
-of it. The outline is taken from the Attic splat: the facet cells with splat surface in a thin slab
+of it. The outline is taken from the home wall splat: the facet cells with splat surface in a thin slab
 around the facet plane, closed over small gaps.
 """
 

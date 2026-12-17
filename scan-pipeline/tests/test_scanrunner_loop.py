@@ -99,16 +99,16 @@ def test_an_instance_that_refuses_its_key_is_dropped(setup, tmp_path, monkeypatc
 
 def test_instances_and_keys_from_the_command_line(tmp_path):
     good = key_file(tmp_path, "prod")
-    found = loop.make([f"https://blocwerk.app={good}", f"https://experimental.blocwerk.app/={good}"])
-    assert [i.name for i in found] == ["blocwerk.app", "experimental.blocwerk.app"]
+    found = loop.make([f"https://blocwerk.example={good}", f"https://staging.blocwerk.example/={good}"])
+    assert [i.name for i in found] == ["blocwerk.example", "staging.blocwerk.example"]
     assert KEY not in repr(found)
     with pytest.raises(ValueError, match="twice"):
-        loop.make([f"https://blocwerk.app={good}", f"https://blocwerk.app/={good}"])
+        loop.make([f"https://blocwerk.example={good}", f"https://blocwerk.example/={good}"])
     with pytest.raises(ValueError, match="no runner key"):
-        loop.make([f"https://blocwerk.app={key_file(tmp_path, 'bad', 'nope')}"])
+        loop.make([f"https://blocwerk.example={key_file(tmp_path, 'bad', 'nope')}"])
     with pytest.raises(ValueError, match="URL=KEYFILE"):
-        loop.make(["https://blocwerk.app"])
-    assert loop.run(["--instance", "https://blocwerk.app", "--work-root", str(tmp_path), "--colmap-image", "i"]) == 2
+        loop.make(["https://blocwerk.example"])
+    assert loop.run(["--instance", "https://blocwerk.example", "--work-root", str(tmp_path), "--colmap-image", "i"]) == 2
 
 
 
@@ -121,7 +121,7 @@ def test_the_busy_lock(tmp_path):
     lock.release()
     assert not lock.path.exists()
     lock.path.write_text(json.dumps({"pid": 999999, "host": socket.gethostname()}))
-    assert not lock.held()  # its process is gone (the PC was switched off)
+    assert not lock.held()  # its process is gone (the GPU host was switched off)
     lock.acquire("job-3")
     assert lock.holder()["job"] == "job-3"
     lock.path.write_text(json.dumps({"pid": 1, "host": "other-machine"}))
@@ -206,8 +206,8 @@ def test_serve_goes_on_after_a_job_breaks(setup, tmp_path, monkeypatch):
 
 
 
-@pytest.mark.parametrize("url, ok", [("https://blocwerk.app/", True), ("http://localhost:5000", True),
-                                     ("http://blocwerk.app", False), ("ftp://x", False)])
+@pytest.mark.parametrize("url, ok", [("https://blocwerk.example/", True), ("http://localhost:5000", True),
+                                     ("http://blocwerk.example", False), ("ftp://x", False)])
 def test_server_urls(url, ok):
     if ok:
         assert runner_api.check_server(url) == url.rstrip("/")

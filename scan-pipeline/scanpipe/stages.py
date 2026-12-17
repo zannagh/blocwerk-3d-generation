@@ -14,7 +14,7 @@ from .findfacets import run as findfacets
 from .placing import stage as placing
 from .docker_runner import DockerRunner
 from .package import ScanPackage
-from .runner import LocalRunner, PcRunner
+from .runner import LocalRunner, RemoteRunner
 
 STAGES = {}
 
@@ -23,7 +23,7 @@ STAGES = {}
 class Context:
     package: ScanPackage
     out: Path
-    gpu_pc: bool = False
+    gpu_host: bool = False
     wall_model: Path | None = None
     ground_truth: Path | None = None
     keep_remote: bool = False
@@ -45,12 +45,12 @@ class Context:
 
     def runner(self, name: str):
         workdir = self.dir(name)
-        if self.gpu_pc:
-            return PcRunner(workdir, f"{self.package.scan_id[:8]}-{name}")
+        if self.gpu_host:
+            return RemoteRunner(workdir, f"{self.package.scan_id[:8]}-{name}")
         return self.mesher(name)
 
     def mesher(self, name: str = "surface"):
-        """COLMAP on this machine, in the image when one is given: what `surface` meshes with, also with --gpu-pc."""
+        """COLMAP on this machine, in the image when one is given: what `surface` meshes with, also with --gpu-host."""
         workdir = self.dir(name)
         if self.colmap_image:
             out = hashlib.sha256(os.path.realpath(self.out).encode()).hexdigest()[:6]  # two runs of a scan keep their own volumes
@@ -58,9 +58,9 @@ class Context:
         return LocalRunner(workdir)
 
     def host_of(self, name: str) -> str:
-        """Where the stage ran: gpu-pc, docker (COLMAP in the image on this machine) or this machine's name."""
-        if self.gpu_pc and name in ("sfm", "dense"):
-            return "gpu-pc"
+        """Where the stage ran: gpu-host, docker (COLMAP in the image on this machine) or this machine's name."""
+        if self.gpu_host and name in ("sfm", "dense"):
+            return "gpu-host"
         return "docker" if self.colmap_image and name in ("sfm", "dense", "surface") else socket.gethostname()
 
     def placed(self) -> tuple[Path, Path] | None:
@@ -145,7 +145,7 @@ def stage(name: str, applies=lambda ctx: True, inputs=lambda ctx: None, intact=l
 
 
 def release(runner, ctx: Context):
-    """Removes the job's data on the PC or in its volume unless --keep-remote. A removal that fails is logged, not
+    """Removes the job's data on the GPU host or in its volume unless --keep-remote. A removal that fails is logged, not
     raised: in a `finally` it would hide the error that ended the stage."""
     if ctx.keep_remote or not runner.gpu:
         return
@@ -182,7 +182,7 @@ def run_eval_poses(ctx: Context) -> dict:
     return eval_poses.run(ctx)
 
 
-@stage("dense", applies=lambda ctx: ctx.gpu_pc or ctx.colmap_image is not None)
+@stage("dense", applies=lambda ctx: ctx.gpu_host or ctx.colmap_image is not None)
 def run_dense(ctx: Context) -> dict:
     runner = ctx.runner("dense")
     try:

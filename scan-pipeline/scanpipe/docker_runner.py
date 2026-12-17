@@ -1,8 +1,8 @@
-"""Runs COLMAP in a CUDA Docker image on this machine (Linux, or a WSL distro driving Docker Desktop).
+"""Runs COLMAP in a CUDA Docker image on this machine (Linux, or a Linux distro on Windows driving Docker Desktop).
 
 A job's files live in its own Docker volume: `push` streams them in as a tar (links are followed, so linked keyframes
 arrive as files), `pull` streams results back. Nothing is bind-mounted, so it also works where the client cannot see
-the distro's files (docker.exe called from WSL without Docker Desktop's integration). The image must be on the
+the distro's files (docker.exe called from that distro without Docker Desktop's integration). The image must be on the
 machine already; nothing is pulled.
 """
 

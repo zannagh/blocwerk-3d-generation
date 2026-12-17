@@ -1,4 +1,4 @@
-"""scan-process <package-dir> --out <dir> [--gpu-pc | --colmap-image image]
+"""scan-process <package-dir> --out <dir> [--gpu-host | --colmap-image image]
     [--wall-model model.json [--place-by-markers | --place-by-holds holds.json]]
     [--reference first-scan/facets] [--ground-truth dir] [--photos ...]
 
@@ -24,7 +24,7 @@ def parse(argv=None):
     p = argparse.ArgumentParser(prog="scan-process", description=__doc__.splitlines()[0])
     p.add_argument("package", type=Path)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--gpu-pc", action="store_true", help="run COLMAP (SfM, MVS) on the GPU PC over ssh")
+    p.add_argument("--gpu-host", action="store_true", help="run COLMAP (SfM, MVS) on the GPU host over ssh")
     p.add_argument("--colmap-image", help="run COLMAP (SfM, MVS, surface meshing) in this CUDA Docker image on this"
                    " machine; the image must be there already")
     p.add_argument("--wall-model", type=Path, help="wall geometry model.json; without it the facets stage finds the surfaces in the scan")
@@ -35,7 +35,7 @@ def parse(argv=None):
     p.add_argument("--place-by-holds", type=Path, metavar="HOLDS_JSON", help="place --wall-model by these known holds "
                    "(blocwerk-known-holds/1) found again in the scan's relief (size adjusted, angles from the phone's "
                    "up); a doubtful fit stops the run")
-    p.add_argument("--ground-truth", type=Path, help="Attic model dir (model.json, splat) for evaluation only")
+    p.add_argument("--ground-truth", type=Path, help="home wall model dir (model.json, splat) for evaluation only")
     p.add_argument("--photos", type=Path, nargs="+", help="still photos of the wall (files or folders; HEIC, JPEG):"
                    " registered, used as colour reference and as photo-view panels")
     p.add_argument("--from", dest="start", choices=ORDER, help="rerun from this stage")
@@ -43,13 +43,13 @@ def parse(argv=None):
     p.add_argument("--remove-floor", action="store_true",
                    help="web mesh: take floor and mats out in front of a low kickboard (off by default; check the result:"
                         " it can also take a volume level with the mat or sloping into it, and level ledges over 45 cm deep)")
-    p.add_argument("--keep-remote", action="store_true", help="keep the job's data on the PC or in its Docker volume")
+    p.add_argument("--keep-remote", action="store_true", help="keep the job's data on the GPU host or in its Docker volume")
     p.add_argument("--resume-dense", action="store_true", help="dense: keep the job's depth maps of a cut-off run and"
                    " redo only the empty or truncated ones (the run before must have kept its data: --keep-remote;"
                    " give it again to keep resuming)")
     args = p.parse_args(argv)
-    if args.gpu_pc and args.colmap_image:
-        p.error("--gpu-pc and --colmap-image are two places to run COLMAP: give one")
+    if args.gpu_host and args.colmap_image:
+        p.error("--gpu-host and --colmap-image are two places to run COLMAP: give one")
     if args.place_by_markers and not args.wall_model:
         p.error("--place-by-markers needs --wall-model (the marker model to place)")
     if args.place_by_holds and (not args.wall_model or args.place_by_markers):
@@ -70,7 +70,7 @@ def main(argv=None):
     args = parse(argv)
     out = args.out.expanduser().resolve()
     package = ScanPackage.open(args.package)
-    ctx = stages.Context(package=package, out=out, gpu_pc=args.gpu_pc, wall_model=args.wall_model,
+    ctx = stages.Context(package=package, out=out, gpu_host=args.gpu_host, wall_model=args.wall_model,
                          ground_truth=args.ground_truth, keep_remote=args.keep_remote, remove_floor=args.remove_floor, photos=args.photos,
                          reference=args.reference, place_by_markers=args.place_by_markers,
                          known_holds=args.place_by_holds,

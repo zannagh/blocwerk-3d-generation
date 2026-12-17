@@ -1,10 +1,10 @@
 """scan-runner: takes process-scan jobs from one or more Blocwerk instances and runs them on this machine, one at a
 time across all of them.
 
-  scan-runner --instance https://blocwerk.app=~/.config/scan-runner/prod.key \\
-              --instance https://experimental.blocwerk.app=~/.config/scan-runner/exp.key \\
+  scan-runner --instance https://blocwerk.example=~/.config/scan-runner/prod.key \\
+              --instance https://staging.blocwerk.example=~/.config/scan-runner/exp.key \\
               --work-root ~/scan-jobs --colmap-image colmap/colmap:20261109.9263 \\
-              [--busy-lock /mnt/c/BlocwerkScans/busy.lock] [--min-free-gb 60] [--once]
+              [--busy-lock <file>] [--min-free-gb 60] [--once]
 
 Each instance has its own runner key, read from its file and never printed. The instances are asked in turn; one that
 is down waits on its own back-off, one that refuses its key is dropped (exit code 3 once all are). Before each claim the
@@ -16,6 +16,7 @@ from its last finished stage next time).
 import argparse
 import dataclasses
 import logging
+import os
 import platform
 import shutil
 import signal
@@ -44,7 +45,8 @@ def parse(argv):
                    help="a Blocwerk instance and the file holding this runner's key there (repeat for more)")
     p.add_argument("--work-root", type=Path, required=True)
     p.add_argument("--colmap-image", required=True)
-    p.add_argument("--busy-lock", type=Path, default=Path("/mnt/c/BlocwerkScans/busy.lock"))
+    p.add_argument("--busy-lock", type=Path, help="default: $SCAN_BUSY_LOCK, else ~/.cache/scan-runner/busy.lock",
+                   default=Path(os.environ.get("SCAN_BUSY_LOCK", "~/.cache/scan-runner/busy.lock")).expanduser())
     p.add_argument("--min-free-gb", type=float, default=60.0, help="take no job with less free disk under the work "
                    "root (a scan takes about 5 GB of files and up to 20 GB of work)")
     p.add_argument("--once", action="store_true", help="stop after one job")

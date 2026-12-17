@@ -1,4 +1,4 @@
-"""Evaluation: reconstructed surfaces against the Attic facet model and its splat (ground truth only).
+"""Evaluation: reconstructed surfaces against the home wall facet model and its splat (ground truth only).
 
 The model is placed with the marker evaluation's similarity model-to-world (from eval-poses; the
 LiDAR scale and the model's scale differ by ~1%, which is not surface error), refined by ICP. Per facet: completeness (model grid points with surface within 3 cm, visible

@@ -1,4 +1,4 @@
-"""The busy lock (C:\\BlocwerkScans\\busy.lock on the PC): there while the runner holds a job, so the machine's idle
+"""The busy lock (C:\\scan-work\\busy.lock on the GPU host): there while the runner holds a job, so the machine's idle
 power-off waits. It names the process by host, boot and start time as well as its pid: after a reboot a new process
 may get the same pid (even this runner's own), so a lock from another boot, or whose pid now belongs to a process that
 started at another time, is stale and this runner's to take over."""

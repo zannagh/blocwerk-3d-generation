@@ -1,4 +1,4 @@
-"""Hold relief per facet: the Attic's Gaussian splat as ground truth for where holds are.
+"""Hold relief per facet: the home wall's Gaussian splat as ground truth for where holds are.
 
 A 3 cm cell is a hold cell when the splat stands more than 2 cm proud of a local baseline (20th
 percentile over ~33 cm). Against a reconstructed surface: a hole when no surface point lies in the

@@ -3,8 +3,8 @@
 #
 #   tools/compare-hold-placement.sh <scan package> <model.json> <holds .csv or .json> <out dir> <result dir>
 #
-# Runs keyframes, sfm, poses, dense, surface and `place` by markers into <out dir> (COLMAP on the GPU PC over ssh,
-# like the original runs: --gpu-pc; the PC's job folders under C:\BlocwerkScans are removed after each stage), then
+# Runs keyframes, sfm, poses, dense, surface and `place` by markers into <out dir> (COLMAP on the GPU host over ssh,
+# like the original runs: --gpu-host; the GPU host's job folders under C:\scan-work are removed after each stage), then
 # compares rigid ICP, sized ICP and hold placement against the marker placement into <result dir> (compare.json,
 # table.md). Stages already finished in <out dir> are skipped, so a cut run goes on. Run from scan-pipeline/ with
 # its venv.
@@ -17,7 +17,7 @@ case "$holds" in
 esac
 for stage in keyframes sfm poses dense surface place; do
   if [ -f "$out/.done/$stage.json" ]; then echo "[$stage] done earlier"; continue; fi
-  venv/bin/scan-process "$package" --out "$out" --gpu-pc --wall-model "$model" --place-by-markers --only "$stage"
+  venv/bin/scan-process "$package" --out "$out" --gpu-host --wall-model "$model" --place-by-markers --only "$stage"
 done
 $py -m scanpipe.evaluation.placement_compare --out "$out" --package "$package" --model "$model" --holds "$holds" \
   --result "$result"

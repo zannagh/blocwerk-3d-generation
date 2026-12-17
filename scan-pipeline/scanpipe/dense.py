@@ -1,4 +1,4 @@
-"""Stage 3a: multi-view stereo on a keyframe subset (COLMAP patch match, CUDA: GPU PC only).
+"""Stage 3a: multi-view stereo on a keyframe subset (COLMAP patch match, CUDA: GPU host only).
 
 The SfM model is moved into the metric ARKit-aligned world of poses.json, reduced to the MVS
 views (sharp, spread out: a new view every `min_move` m or `min_turn` degrees), undistorted at
@@ -71,13 +71,13 @@ def run(out: Path, runner, max_image_size: int = 1600, max_views: int = 400, ite
             link.symlink_to(out / "keyframes" / "images" / link.name)
     n = export_model(out / "sfm" / "sparse", key["M"], set(int(f) for f in views), dense / "sparse")
     if not runner.gpu:
-        raise RuntimeError("patch-match stereo needs CUDA: run with --gpu-pc or --colmap-image")
+        raise RuntimeError("patch-match stereo needs CUDA: run with --gpu-host or --colmap-image")
     runner.push("images", "sparse")
     mvs = f"mvs{max_image_size}"
     runner.colmap("image_undistorter", "--image_path", "images", "--input_path", "sparse",
                   "--output_path", mvs, "--max_image_size", str(max_image_size), log="dense.log")
     names = [f"f{f:06d}.jpg" for f in views]
-    checked = hasattr(runner, "sizes")  # the PC runner does not list its files
+    checked = hasattr(runner, "sizes")  # the remote runner does not list its files
     if resume and checked:
         print(f"[dense] resuming: {dense_maps.drop_broken(runner, mvs, names)} broken map(s) dropped", flush=True)
     runner.colmap("patch_match_stereo", "--workspace_path", mvs,

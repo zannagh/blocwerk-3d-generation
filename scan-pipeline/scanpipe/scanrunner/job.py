@@ -1,6 +1,6 @@
 """One claimed process-scan job: bundle and scan files down, `scan-job run` as a child process, the result up.
 
-The work folder is per scan (`<root>/scan-<scan id>`), so a job that comes back after the PC was off, or a new job
+The work folder is per scan (`<root>/scan-<scan id>`), so a job that comes back after the GPU host was off, or a new job
 for the same scan, finds its files and finished stages. It is removed once the server took the result, when the job
 is over for good (410 "over"), and when it failed in a way another try would not fix; a job only back in the queue
 keeps it.

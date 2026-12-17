@@ -1,4 +1,4 @@
-"""The Blocwerk instances this runner serves (for example blocwerk.app and experimental.blocwerk.app), each with its
+"""The Blocwerk instances this runner serves (for example blocwerk.example and staging.blocwerk.example), each with its
 own key, and whose turn it is to be asked for a job. Every instance gets its turn in order; one that fails is left
 out for a while (back-off) without holding up the others, and one that refuses its key is dropped."""
 
