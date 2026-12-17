@@ -1,0 +1,18 @@
+# Scan data, wall models, images and outputs never go into this repo.
+*.npy
+*.npz
+*.ply
+*.glb
+*.png
+*.jpg
+*.jpeg
+*.bin
+*.spz
+*.mov
+*.db
+*.pkl
+venv/
+.venv/
+__pycache__/
+*.egg-info/
+out*/
