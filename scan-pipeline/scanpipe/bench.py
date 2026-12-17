@@ -3,7 +3,7 @@
 The iteration id is the run date plus the package's git hash ("-dirty" with local changes), so the
 numbers can be shown per pipeline iteration. Local peak RAM is the process's (and its children's)
 max resident size so far in this invocation. Remote peaks (GPU memory and COLMAP's peak working set
-on the PC) are sampled every 5 s while COLMAP runs (runner.PcRunner).
+on the GPU host) are sampled every 5 s while COLMAP runs (runner.RemoteRunner).
 """
 
 import datetime
@@ -13,7 +13,7 @@ import resource
 import subprocess
 from pathlib import Path
 
-PC_LABEL = "GPU PC (RTX 4070 Ti Super 16 GB, 64 GB RAM)"
+GPU_LABEL = "GPU host"
 
 
 def iteration_id() -> str:
@@ -52,8 +52,8 @@ def inputs_of(stats: dict) -> dict:
 
 
 def ran_on(host: str) -> str:
-    """The label of where a stage ran: host is "gpu-pc", "docker" (COLMAP in an image on this machine) or local."""
-    return PC_LABEL if host == "gpu-pc" else f"Docker image on {local_label()}" if host == "docker" else local_label()
+    """The label of where a stage ran: host is "gpu-host", "docker" (COLMAP in an image on this machine) or local."""
+    return GPU_LABEL if host == "gpu-host" else f"Docker image on {local_label()}" if host == "docker" else local_label()
 
 
 def record(out: Path, iteration: str, stage: str, seconds: float, host: str, stats: dict, remote_peaks: dict):

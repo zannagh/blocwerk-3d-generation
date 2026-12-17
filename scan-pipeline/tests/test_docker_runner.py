@@ -141,7 +141,7 @@ def test_the_image_option_picks_the_runner_and_enables_dense(client, tmp_path):
 
 def test_the_two_places_for_colmap_exclude_each_other():
     with pytest.raises(SystemExit):
-        cli.parse(["scan", "--out", "o", "--gpu-pc", "--colmap-image", "image:tag"])
+        cli.parse(["scan", "--out", "o", "--gpu-host", "--colmap-image", "image:tag"])
 
 
 def sheet(step=0.02):
@@ -179,7 +179,7 @@ def test_the_surface_stage_meshes_in_the_image_when_one_is_given(client, tmp_pat
     monkeypatch.setattr(surface, "run", lambda package, out, mesher: used.append(mesher) or {})
     package = type("P", (), {"scan_id": "ABCDEF12-0000"})()
     ctx = stages.Context(package=package, out=tmp_path / "out", colmap_image=image, keep_remote=keep,
-                         gpu_pc=image is None)  # with --gpu-pc the mesher stays on this machine
+                         gpu_host=image is None)  # with --gpu-host the mesher stays on this machine
     stages.STAGES["surface"](ctx)
     assert type(used[0]) is (DockerRunner if image else LocalRunner) and used[0].workdir == tmp_path / "out" / "surface"
     log = client / "calls.jsonl"
@@ -207,12 +207,12 @@ def test_the_volume_is_named_after_the_real_path_of_the_output(client, tmp_path)
 def test_docker_runs_are_recorded_as_their_own_kind_of_host(tmp_path):
     package = type("P", (), {"scan_id": "ABCDEF12-0000"})()
     docker = stages.Context(package=package, out=tmp_path, colmap_image="image:tag")
-    pc = stages.Context(package=package, out=tmp_path, gpu_pc=True)
+    remote = stages.Context(package=package, out=tmp_path, gpu_host=True)
     assert [docker.host_of(n) for n in ("sfm", "dense", "surface", "poses")][:3] == ["docker"] * 3
-    assert docker.host_of("poses") not in ("docker", "gpu-pc") and pc.host_of("sfm") == "gpu-pc"
+    assert docker.host_of("poses") not in ("docker", "gpu-host") and remote.host_of("sfm") == "gpu-host"
     row = bench.record(tmp_path, "it", "sfm", 1.0, "docker", {}, {})
     assert row["ran_on"].startswith("Docker image on ") and row["ran_on"] != bench.local_label()
-    assert bench.record(tmp_path, "it", "sfm", 1.0, "gpu-pc", {}, {})["ran_on"] == bench.PC_LABEL
+    assert bench.record(tmp_path, "it", "sfm", 1.0, "gpu-host", {}, {})["ran_on"] == bench.GPU_LABEL
     assert bench.record(tmp_path, "it", "poses", 1.0, "here", {}, {})["ran_on"] == bench.local_label()
 
 

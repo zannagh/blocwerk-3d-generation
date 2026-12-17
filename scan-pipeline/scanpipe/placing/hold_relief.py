@@ -1,7 +1,7 @@
 """Holds found in the scan by their relief: per facet, the surface's mean height over the facet plane on a 1 cm grid,
 the wall behind it (a grey opening wider than a hold), and the peaks that stand out of it, one per hold.
 
-Real walls carry a hold every 10-15 cm (The Attic: 53 per m^2 on the main wall), so neighbouring holds touch: each
+Real walls carry a hold every 10-15 cm (a home wall: 53 per m^2 on the main wall), so neighbouring holds touch: each
 peak is a hold, its centre the relief-weighted middle of the cells around it above half its height, and a weaker peak
 closer than MIN_APART to a stronger one is the same hold. Positions are in the facet's coordinates of the model frame
 the points were brought into (metres).

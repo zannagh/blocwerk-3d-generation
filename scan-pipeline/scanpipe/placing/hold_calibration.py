@@ -1,5 +1,5 @@
 """A wall's hold calibration: per facet, how far a scan's relief puts the holds from their stored positions, measured
-once on a scan placed by markers. Stored hold positions come from panel photos; on The Attic's main wall they sit
+once on a scan placed by markers. Stored hold positions come from panel photos; on a home wall main wall they sit
 (-3, +7) mm from the holds' bodies in the scan, the same in both panels and whatever the hold's protrusion, so a
 constant per facet is what can be learnt. Facets with too few holds found again get no offset.
 """

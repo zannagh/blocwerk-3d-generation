@@ -1,10 +1,10 @@
-"""Runs COLMAP either on this machine or on the GPU PC (Windows, over `ssh pc`); docker_runner runs it in an image.
+"""Runs COLMAP either on this machine or on the GPU host (Windows, over `ssh gpu-host`); docker_runner runs it in an image.
 
-A job has a local work directory and, on the PC, a mirror under C:\\BlocwerkScans\\<job>. COLMAP
+A job has a local work directory and, on the GPU host, a mirror under C:\\scan-work\\<job>. COLMAP
 arguments use paths relative to the work directory and run with it as the current directory.
-On the PC, COLMAP is the official portable CUDA build in C:\\BlocwerkScans\\tools\\colmap (nothing is
+On the GPU host, COLMAP is the official portable CUDA build in C:\\scan-work\\tools\\colmap (nothing is
 installed). All ssh/scp calls share one ControlMaster connection, so an SSH agent that asks for
-approval asks at most once; SCAN_PC_IDENTITY_AGENT names the agent socket when needed.
+approval asks at most once; SCAN_GPU_IDENTITY_AGENT names the agent socket when needed.
 Data moves with scp.
 """
 
@@ -13,15 +13,15 @@ import subprocess
 import time
 from pathlib import Path
 
-PC_HOST = os.environ.get("SCAN_PC_HOST", "pc")
-PC_ROOT = "C:/BlocwerkScans"
-PC_COLMAP = "C:/BlocwerkScans/tools/colmap/bin/colmap.exe"
+GPU_HOST = os.environ.get("SCAN_GPU_HOST", "gpu-host")
+GPU_ROOT = os.environ.get("SCAN_GPU_ROOT", "C:/scan-work")
+GPU_COLMAP = f"{GPU_ROOT}/tools/colmap/bin/colmap.exe"
 
 
 def ssh_options() -> list[str]:
     opts = ["-o", "BatchMode=yes", "-o", "ControlMaster=auto", "-o", "ControlPersist=12h",
             "-o", "ControlPath=~/.ssh/scanpipe-%C", "-o", "LogLevel=ERROR"]
-    agent = os.environ.get("SCAN_PC_IDENTITY_AGENT")
+    agent = os.environ.get("SCAN_GPU_IDENTITY_AGENT")
     return opts + (["-o", f"IdentityAgent={agent}"] if agent else [])
 
 
@@ -48,17 +48,17 @@ class LocalRunner:
         pass
 
 
-class PcRunner:
+class RemoteRunner:
     gpu = True
 
     def __init__(self, workdir: Path, job: str):
         self.workdir = workdir
-        self.remote = f"{PC_ROOT}/{job}"
+        self.remote = f"{GPU_ROOT}/{job}"
         self.peaks = {}
         self.ssh("New-Item -ItemType Directory -Force -Path '{}' | Out-Null".format(self.remote))
 
     def ssh(self, command: str, log: Path | None = None):
-        run_logged(["ssh", *ssh_options(), PC_HOST, command], log=log)
+        run_logged(["ssh", *ssh_options(), GPU_HOST, command], log=log)
 
     def colmap(self, *args: str, log: str | None = None):
         inner = " ".join("'" + a.replace("'", "''") + "'" for a in args)
@@ -68,7 +68,7 @@ class PcRunner:
                    "if ($g -gt $v) { $v = $g }; $c = (Get-Process colmap -ErrorAction SilentlyContinue | "
                    "Measure-Object WorkingSet64 -Sum).Sum; if ($c -gt $w) { $w = $c }; "
                    "Set-Content $p ([string]$v + ' ' + [string]$w); Start-Sleep 5 } }; ")
-        command = (sampler + f"Set-Location '{self.remote}'; & '{PC_COLMAP}' {inner}; $rc = $LASTEXITCODE; "
+        command = (sampler + f"Set-Location '{self.remote}'; & '{GPU_COLMAP}' {inner}; $rc = $LASTEXITCODE; "
                    f"Stop-Job $j; Remove-Job $j; 'PEAKS ' + (Get-Content '{peak_file}' -ErrorAction SilentlyContinue); "
                    "exit $rc")
         log_path = self.workdir / (log or "colmap.log")
@@ -76,7 +76,7 @@ class PcRunner:
         read_peaks(log_path, self.peaks)
 
     def reset(self):
-        """An empty job folder on the PC."""
+        """An empty job folder on the GPU host."""
         self.cleanup()
         self.ssh(f"New-Item -ItemType Directory -Force -Path '{self.remote}' | Out-Null")
 
@@ -85,7 +85,7 @@ class PcRunner:
             src = self.workdir / r
             parent = f"{self.remote}/{Path(r).parent.as_posix()}".rstrip("/.")
             self.ssh(f"New-Item -ItemType Directory -Force -Path '{parent}' | Out-Null")
-            run_logged(["scp", "-q", "-r", *ssh_options(), str(src), f"{PC_HOST}:{parent}/"])
+            run_logged(["scp", "-q", "-r", *ssh_options(), str(src), f"{GPU_HOST}:{parent}/"])
 
     def mkdir(self, rel: str):
         self.ssh(f"New-Item -ItemType Directory -Force -Path '{self.remote}/{rel}' | Out-Null")
@@ -94,7 +94,7 @@ class PcRunner:
         for r in rel:
             dst = (self.workdir / r).parent
             dst.mkdir(parents=True, exist_ok=True)
-            run_logged(["scp", "-q", "-r", *ssh_options(), f"{PC_HOST}:{self.remote}/{r}", str(dst)])
+            run_logged(["scp", "-q", "-r", *ssh_options(), f"{GPU_HOST}:{self.remote}/{r}", str(dst)])
 
     def cleanup(self):
         self.ssh(f"if (Test-Path '{self.remote}') {{ Remove-Item -Recurse -Force '{self.remote}' }}")

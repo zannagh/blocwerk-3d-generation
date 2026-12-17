@@ -29,7 +29,7 @@ def offset_doc(doc, da_mm, db_mm):
 
 
 def test_a_systematic_offset_of_the_stored_positions_moves_the_wall_and_the_self_check_cannot_see_it(wall, scanned):
-    """Stored positions (-3, +7) mm off the holds' bodies, as on The Attic's main wall: the wall is placed that far
+    """Stored positions (-3, +7) mm off the holds' bodies, as on a home wall main wall: the wall is placed that far
     off, and the fit's own left-out numbers stay as clean as without the offset."""
     clean, clean_numbers = place(scanned, sh.known(wall), slid(T))
     off, numbers = place(scanned, offset_doc(sh.known(wall), -3.0, 7.0), slid(T))

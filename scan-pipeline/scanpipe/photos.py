@@ -50,7 +50,7 @@ def harmonised(image: np.ndarray, h: dict | None) -> np.ndarray:
 def harmonise_all(photos, scene) -> dict[str, dict]:
     """The photo with the most inliers is the reference; every other photo gets a luma curve and colour
     gains that bring it to the reference's exposure and balance (iPhone exposure differs per shot)."""
-    ref_photo, ref_cam = max(photos, key=lambda pc: pc[2]["inliers"])[:2]
+    ref_photo, ref_cam = max(photos, key=lambda item: item[2]["inliers"])[:2]
     ref = PhotoLayer(ref_cam, ref_photo.image, scene)
     grid = photo_grid(ref_cam, scene, 0.25)
     view = undistorted(ref_photo.image, ref_cam, 0.25)
