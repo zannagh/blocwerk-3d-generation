@@ -100,6 +100,7 @@ def test_the_fit_finds_a_shift_and_leaves_unlike_parts_to_the_photo():
     out = viewer_fit.fit(photo, render, full, block, np.full((300, 400), 160, np.uint8))
     assert abs(np.median(out["flow"][50:250, 50:200, 0]) - 3) < 0.5
     assert out["alpha"][50:250, 50:200].mean() > 0.9 and out["alpha"][50:250, 300:380].mean() < 0.1
+    assert np.median(out["why"][50:250, 50:200]) == 0 and np.median(out["why"][50:250, 300:380]) == 3  # differs
 
 
 def disc_render(grid, centre, radius=0.012):

@@ -4,6 +4,7 @@ where it may cover the photo: good keyframe data, sharper than the photo, and ag
 import cv2
 import numpy as np
 
+from . import viewer_coverage
 from .photos_colour import to_linear, to_srgb
 
 FLOW_SIGMA, WIDE_SIGMA, GAIN_SIGMA = 10.0, 60.0, 12.0  # photo px
@@ -78,7 +79,7 @@ def disagreement(photo, render):
 
 
 def trust(photo, render, wall, good, ratio):
-    """Alpha (0..1) of the render over the photo."""
+    """(alpha (0..1) of the render over the photo, why it is not there: viewer_coverage.REASONS)."""
     data = wall & (good > 0.9) & (ratio >= MIN_RATIO)
     bad = (disagreement(photo, render) & data).astype(np.uint8)
     bad = cv2.dilate(cv2.morphologyEx(bad, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)), np.ones((11, 11), np.uint8))
@@ -86,11 +87,12 @@ def trust(photo, render, wall, good, ratio):
     n, comp, stats, _ = cv2.connectedComponentsWithStats(keep)
     keep = np.isin(comp, [i for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] > MIN_PIECE])
     inner = cv2.erode(keep.astype(np.uint8), np.ones((5, 5), np.uint8))
-    return np.minimum(blur(inner.astype(np.float32), 2.5), keep).astype(np.float32)
+    alpha = np.minimum(blur(inner.astype(np.float32), 2.5), keep).astype(np.float32)
+    return alpha, viewer_coverage.reasons(alpha, good > 0.9, ratio >= MIN_RATIO, bad > 0)
 
 
 def fit(photo, render2x, wall, good2x, ratio2x) -> dict:
-    """{flow, gain, alpha} at the photo's size from the 2x render and its quality."""
+    """{flow, gain, alpha, why} at the photo's size from the 2x render and its quality."""
     size = (photo.shape[1], photo.shape[0])
     render = cv2.resize(render2x, size, interpolation=cv2.INTER_AREA)
     good = cv2.resize(good2x, size, interpolation=cv2.INTER_LINEAR).astype(np.float32) / 255
@@ -100,6 +102,6 @@ def fit(photo, render2x, wall, good2x, ratio2x) -> dict:
     flow = smooth_flow(*raw_flow(photo, rough, valid))
     moved = warp(render, flow)
     gain = colour_gain(photo, moved, valid)
-    alpha = trust(photo, to_srgb(to_linear(moved) * gain), wall, warp(good, flow, cv2.INTER_LINEAR),
-                  warp(ratio, flow, cv2.INTER_LINEAR))
-    return {"flow": flow, "gain": gain, "alpha": alpha}
+    alpha, why = trust(photo, to_srgb(to_linear(moved) * gain), wall, warp(good, flow, cv2.INTER_LINEAR),
+                       warp(ratio, flow, cv2.INTER_LINEAR))
+    return {"flow": flow, "gain": gain, "alpha": alpha, "why": why}
