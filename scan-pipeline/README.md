@@ -130,7 +130,8 @@ scan-job pack  --bundle <job bundle dir> --work <job dir>
   stage that runs, that Docker answers and the image is there. It runs every stage except `eval-*`, `facets` and `panels`, with `--wall-model` and the job's
   photos; the viewer puts each photo on the panel the job gives it.
 - A stopped job goes on at its first unfinished stage. COLMAP's Docker volumes are kept until the job succeeds, and
-  `dense` redoes only missing or broken depth maps (unless `sfm` ran again in this try).
+  `dense` redoes only missing or broken depth maps (unless `sfm` ran again in this try). An image COLMAP finds no source images
+  for has no maps and does not stop the fusion; more than 2 % of such images do.
 - `<work>/status.json` says what the run does: `running` with `stage`, `index`, `count`; then `succeeded` (with the
   zip's file count and size) or `failed` with `reason` and `retryable`, and the stages taken from an earlier run
   (`adopted`). Not retryable: a refused placement, an `sfm` or `poses` failure that is not a broken tool or machine (too

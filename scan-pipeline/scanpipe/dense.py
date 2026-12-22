@@ -86,7 +86,7 @@ def run(out: Path, runner, max_image_size: int = 1600, max_views: int = 400, ite
                   "--PatchMatchStereo.depth_min", "0.2", "--PatchMatchStereo.depth_max", "4.5",
                   "--PatchMatchStereo.geom_consistency", "1", log="dense.log")
     if checked:
-        dense_maps.require_whole(runner, mvs, names)
+        dense_maps.require_whole(runner, mvs, names, dense / "sparse")
     runner.colmap("stereo_fusion", "--workspace_path", mvs, "--output_path", f"{mvs}/fused.ply",
                   "--StereoFusion.min_num_pixels", "3", "--StereoFusion.max_depth_error", "0.01",
                   log="dense.log")
