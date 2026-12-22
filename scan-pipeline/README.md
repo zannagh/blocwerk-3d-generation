@@ -160,7 +160,7 @@ time across all of them. It runs inside the WSL distro on the PC (or on Linux), 
 scan-runner --instance https://blocwerk.app=~/.config/scan-runner/prod.key \
             --instance https://experimental.blocwerk.app=~/.config/scan-runner/exp.key \
             --work-root ~/scan-jobs --colmap-image colmap/colmap:20261109.9263 \
-            [--busy-lock /mnt/c/BlocwerkScans/busy.lock] [--min-free-gb 60] [--once]
+            [--busy-lock /mnt/c/BlocwerkScans/busy.lock] [--min-free-gb 60] [--keep-days 3] [--once]
 ```
 
 - Each `--instance URL=KEYFILE` is an instance and the file with this runner's `bwr_` key there. Keys are read from
@@ -191,7 +191,10 @@ scan-runner --instance https://blocwerk.app=~/.config/scan-runner/prod.key \
   off mid-run: the lease runs out, the runner claims the job again after the restart and `scan-job` goes on from its
   last finished stage.
 - The work folder is removed once the result is delivered, when the job is over for good (410 "over") and when it
-  failed in a way no other try would fix; a job back in the queue keeps it.
+  failed in a way no other try would fix; a job back in the queue keeps it. What stays that way (another runner may
+  finish the job) is removed once nothing in it changed for `--keep-days` (3): at the start and then every hour, while
+  this machine runs no job. A job that comes back later downloads the scan again. A runner that is switched off
+  removes nothing until it runs again.
 
 ## Output format (stable)
 

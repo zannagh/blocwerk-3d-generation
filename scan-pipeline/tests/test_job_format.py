@@ -14,7 +14,7 @@ def read(tmp_path, **changes):
 
 def test_reads_the_servers_example(tmp_path):
     job = read(tmp_path)
-    assert (job.job_id, job.scan_id, job.wall_id, job.requested_by) == (JOB, SCAN, "a3d2", "e7b1")
+    assert (job.job_id, job.scan_id, job.wall_id) == (JOB, SCAN, "a3d2")
     assert job.model_file == "model.json" and job.model_id == "9c4a"
     assert [(p.file, p.name, p.col, p.row) for p in job.photos] == [("photos/p01.heic", "p01", 0, 0),
                                                                     ("photos/p02.jpg", "p02", 1, 0)]

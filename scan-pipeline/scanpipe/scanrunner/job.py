@@ -3,7 +3,7 @@
 The work folder is per scan (`<root>/scan-<scan id>`), so a job that comes back after the PC was off, or a new job
 for the same scan, finds its files and finished stages. It is removed once the server took the result, when the job
 is over for good (410 "over"), and when it failed in a way another try would not fix; a job only back in the queue
-keeps it.
+keeps it until it was unused for `keep` seconds (leftovers.py).
 
 Stopping: the runner's SIGTERM (or one sent to the whole service) stops the pipeline within GRACE seconds and hands the
 job back as a shutdown, so systemd's default 90 s stop timeout (TimeoutStopSec) is enough.
@@ -22,6 +22,7 @@ from . import transfer
 from .either import Either
 from .errors import Gone, Rejected, Stopped, Transient, Unauthorized
 from .heartbeat import Heartbeat
+from .leftovers import KEEP
 
 log = logging.getLogger("scan-runner")
 POLL = 5.0
@@ -36,6 +37,7 @@ class Settings:
     colmap_image: str
     heartbeat: float = 30.0
     min_free: int = 60 << 30  # bytes free under root before a claim
+    keep: float = KEEP  # seconds an unused work folder stays
     pipeline: tuple = (sys.executable, "-m", "scanpipe.job.cli")  # scan-job
 
 
