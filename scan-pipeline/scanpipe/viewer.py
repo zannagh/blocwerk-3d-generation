@@ -6,7 +6,8 @@ it the stage is not finished.
 The first photo given is the panel at col 0; the others get columns left and right of it by where they were taken.
 A job names each photo's panel itself (`panels`: name to (col, row)); those are used as given.
 photos/<name>.jpg is the image the camera and tiles belong to. The SHA-256 listed is that of the photo as the server
-stores it (photo_stored: no lens EXIF), which is what the server checks the tiles against.
+stores it (photo_stored: no lens EXIF), which is what the server checks the tiles against. photos/<name>.dist says how far
+the scan's surface is (viewer_distance).
 """
 
 import json
@@ -17,11 +18,13 @@ import cv2
 import numpy as np
 import open3d as o3d
 
-from . import facets as facet_model, photo_stored, viewer_faces, viewer_fit, viewer_mesh, viewer_render, viewer_store, viewer_tiles
+from . import (facets as facet_model, photo_stored, viewer_coverage, viewer_distance, viewer_faces, viewer_fit,
+               viewer_mesh, viewer_render, viewer_store, viewer_tiles)
 from .ortho_views import ImageCache, open_scene
 from .photo_camera import PhotoCamera
 
 FADE = [1.5, 3.0]
+COVERAGE = "coverage.json"  # beside a photo's tiles, so that reused tiles keep it; not part of a result
 
 
 def model_camera(cam: PhotoCamera, M: np.ndarray) -> dict:
@@ -45,9 +48,11 @@ def columns(centres: list, right: np.ndarray) -> list[int]:
 
 def tiles(cam, photo, views, depth, cache, model_facets, M, folder: Path) -> dict:
     """Renders, fits and tiles one photo; returns the tile names per level."""
-    wall, topv, gain = viewer_render.view_choice(cam, views, depth, model_facets, M)
+    face, topv, gain = viewer_render.view_choice(cam, views, depth, model_facets, M)
     render, good, ratio = viewer_render.render(cam, 2, views, depth, cache, topv, gain)
-    fit = viewer_fit.fit(photo, render, wall, good, ratio)
+    fit = viewer_fit.fit(photo, render, face != viewer_coverage.NO_FACE, good, ratio)
+    names = [f.fid for f in model_facets]
+    viewer_store.write_json(folder / COVERAGE, viewer_coverage.table(fit["why"], face, names))
     two = viewer_tiles.fitted(render, fit, 2)
     levels = {"2": viewer_tiles.write_tiles(two, folder / "x2"),
               "1": viewer_tiles.write_tiles(viewer_tiles.halved(two), folder / "x1")}
@@ -69,13 +74,17 @@ def photo_entry(out: Path, name: str, cam, panel: tuple[int, int], M, stamps: di
     return entry
 
 
-def add_faces(photos: list, cameras: list, dense, facets: list, registered: dict) -> None:
+def add_faces(photos: list, cameras: list, scene, facets: list, registered: dict) -> None:
     """Puts `camera.faces` on each entry: after the tiles, whose reuse does not depend on them."""
-    scene = o3d.t.geometry.RaycastingScene()
-    scene.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(dense))
     for entry, cam in zip(photos, cameras):
         found = viewer_faces.faces(cam, scene, facets, registered[entry["name"]].get("lens"))
         entry["camera"] = {**entry["camera"], "faces": found}
+
+
+def coverage(tiles: Path, names: list[str]) -> dict:
+    """Why each photo has no tile where it has none; without the photos whose tiles an older version made."""
+    files = {name: tiles / name / COVERAGE for name in names}
+    return {name: json.loads(f.read_text(encoding="utf-8")) for name, f in files.items() if f.is_file()}
 
 
 def panels_of(names: list, cameras: list, right: np.ndarray, given: dict | None) -> list[tuple[int, int]]:
@@ -116,9 +125,13 @@ def run(package, out: Path, wall_model: Path, panels: dict | None = None) -> dic
 
     stamps = viewer_store.stamps(out, wall_model)
     photos = [photo_entry(out, n, c, cell, M, stamps, build) for n, c, cell in zip(names, cameras, cells)]
-    add_faces(photos, cameras, dense, placed, doc["photos"])
+    scene = o3d.t.geometry.RaycastingScene()
+    scene.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(dense))
+    add_faces(photos, cameras, scene, placed, doc["photos"])
+    for name, cam in zip(names, cameras):
+        viewer_distance.write(out / "photos" / f"{name}.dist", cam, scene, M)
     mesh = viewer_mesh.write(out, target / "mesh", model_facets[0])
     result = {"version": 1, "frame": "wall model, millimetres", "photos": photos, "mesh": mesh}
     viewer_store.write_json(target / "viewer.json", result, indent=1)
     return {"photos": {p["name"]: {k: len(v) for k, v in p["levels"].items()} for p in photos},
-            "mesh_pieces": len(mesh["chunks"])}
+            "coverage": coverage(target / "tiles", names), "mesh_pieces": len(mesh["chunks"])}

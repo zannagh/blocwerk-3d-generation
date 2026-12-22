@@ -16,15 +16,15 @@ BLOCK = 4  # quality is stored per BLOCK x BLOCK px
 
 
 def view_choice(cam, views, depth, model_facets, M):
-    """(wall mask at the photo's size, ranked views per cell of the 2x grid, exposure gains)."""
-    wall = facet_index(photo_grid(cam, depth.scene, 1.0), model_facets, M) != 255
+    """(model facet per pixel at the photo's size, 255 = none, ranked views per cell of the 2x grid, exposure gains)."""
+    face = facet_index(photo_grid(cam, depth.scene, 1.0), model_facets, M)
     half = photo_grid(cam, depth.scene, 2.0)
     topv, _, samples = label(views, depth, half, candidates=np.arange(len(views.frames)))
     gain = gains(views, depth, half, topv, samples, ImageCache(views, 2000, reduce=8))
-    near = cv2.dilate(wall.astype(np.uint8), np.ones((33, 33)))
+    near = cv2.dilate((face != 255).astype(np.uint8), np.ones((33, 33)))
     cells = cv2.resize(near, topv.shape[1::-1], interpolation=cv2.INTER_AREA) > 0
     topv[~cells] = -1
-    return wall, topv, gain
+    return face, topv, gain
 
 
 def resolution_ratio(views, cam, label_, X, nrm):
