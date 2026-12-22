@@ -81,6 +81,14 @@ def test_a_server_that_does_not_answer_the_question_keeps_everything(tmp_path, v
     assert (folder / "scan" / "photos" / "p01.heic").exists() and volumes == []
 
 
+def test_an_answer_cut_off_in_the_middle_keeps_everything(tmp_path, volumes):
+    folder, fake = scan(tmp_path, A, 99 * DAY), state()
+    fake.cut_calls["/api/runners/scans/waiting"] = 200
+    with FakeServer(fake) as server:
+        assert leftovers.sweep(tmp_path, runner_api.Api(server.url, KEY), now=NOW) == []
+    assert folder.exists() and volumes == [] and not fake.cut_calls
+
+
 @pytest.mark.parametrize("answer", [None, {}, [], {"waiting": None}, {"waiting": [1]}])
 def test_an_answer_that_names_no_scans_keeps_everything(tmp_path, volumes, monkeypatch, answer):
     folder, api = scan(tmp_path, A, 99 * DAY), runner_api.Api("https://localhost", KEY)
