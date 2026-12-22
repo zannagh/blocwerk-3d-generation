@@ -56,7 +56,7 @@ def parse(argv):
     p.add_argument("--min-free-gb", type=float, default=60.0, help="take no job with less free disk under the work "
                    "root (a scan takes about 5 GB of files and up to 20 GB of work)")
     p.add_argument("--keep-days", type=positive, default=KEEP / 86400, help="remove what a failed or handed back scan "
-                   "left under the work root once it was unused for so many days")
+                   "left here once its server has no job for it and it was unused for so many days")
     p.add_argument("--once", action="store_true", help="stop after one job")
     return p.parse_args(argv)
 
@@ -120,7 +120,7 @@ def serve(instances: list[Instance], settings: Settings, lock: BusyLock, stop, o
     leftovers = Sweeper(settings.root, settings.keep)
     while not stop.is_set():
         if not lock.held():  # before `ready`: old folders may be what fills the disk
-            leftovers.run()
+            leftovers.run(rotation.live())
         if not rotation.live():
             return 3
         reason = ready(settings.colmap_image, lock, settings.root, settings.min_free)

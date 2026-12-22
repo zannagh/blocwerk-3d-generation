@@ -1,16 +1,25 @@
-"""Scans that stay on this machine after their job: a failed job that may be tried again, or one handed back, keeps its
-work folder, and another runner may finish the job. Such a folder goes once nothing in it changed for `keep` seconds,
-so a scan (pictures of somebody's home) never stays here without limit. The server still has the scan; a job that comes
-back later downloads it again."""
+"""Removes what a scan leaves on this machine: its work folder and its Docker volumes, both with pictures of somebody's
+home.
+
+A failed job that may be tried again, or one handed back, keeps both, so a next try goes on from the last finished
+stage. They go once nothing in the folder changed for `keep` seconds AND the scan's server says that no job of the scan
+is waiting or running. A server that cannot be asked (down, too old to know the question, refuses the key, no longer
+one of this runner's instances) means that nothing of it is removed."""
 
 import logging
 import shutil
 import time
+import uuid
 from pathlib import Path
+
+from ..docker_runner import remove_volumes
+from .errors import Gone, Rejected, Transient, Unauthorized
 
 log = logging.getLogger("scan-runner")
 KEEP = 3 * 86400.0  # seconds
 EVERY = 3600.0  # seconds between two looks
+WORK, REMOVING = "scan-", "removing-"
+ASK_AT_ONCE = 100  # scan ids in one question (the server's limit)
 
 
 def last_change(folder: Path) -> float:
@@ -24,33 +33,95 @@ def last_change(folder: Path) -> float:
     return newest
 
 
-def sweep(root: Path, keep: float = KEEP, now: float | None = None) -> list[str]:
-    """Removes the work folders (`<root>/<instance>/scan-*`) unused for `keep` seconds; their names. Nothing else under
-    the root is touched, no link is followed. Only while this machine runs no job."""
-    now = time.time() if now is None else now
-    gone = []
-    for folder in sorted(root.glob("*/scan-*")):
-        if folder.is_symlink() or folder.parent.is_symlink() or not folder.is_dir():
-            continue
+def folders(root: Path, prefix: str) -> list[Path]:
+    """The real folders of that name directly under an instance's root; a link is never followed."""
+    if root.is_symlink():
+        return []
+    return [f for f in sorted(root.glob(f"{prefix}*")) if f.is_dir() and not f.is_symlink()]
+
+
+def finish(folder: Path) -> bool:
+    """Empties a `removing-scan-...` folder, then removes the scan's volumes, then the folder: its name is what tells
+    the volumes, so it stays until they are gone. False: not done, the next sweep goes on."""
+    work = folder.with_name(folder.name.removeprefix(REMOVING))
+    try:
+        for child in folder.iterdir():
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        if not work.exists():  # else the scan came back meanwhile: the volumes are the new job's
+            remove_volumes(work / "out")
+        folder.rmdir()
+        return True
+    except (OSError, RuntimeError) as error:
+        log.warning("could not remove all of %s, trying again later: %s", work.name, error)
+        return False
+
+
+def remove(work: Path) -> bool:
+    """Removes a scan's work folder and volumes. The folder gets another name first: cut short, it must not look like
+    one with finished stages."""
+    folder = work.with_name(REMOVING + work.name)
+    if folder.exists() and not finish(folder):
+        return False
+    try:
+        work.rename(folder)
+    except FileNotFoundError:
+        return True
+    except OSError as error:
+        log.warning("could not remove %s, trying again later: %s", work.name, error)
+        return False
+    return finish(folder)
+
+
+def is_id(name: str) -> bool:
+    try:
+        return str(uuid.UUID(name)) == name
+    except ValueError:
+        return False
+
+
+def unwanted(api, ids: list[str]) -> set[str]:
+    """Those of the scans that the server has no waiting or running job for; none when it cannot be asked."""
+    done = set()
+    for start in range(0, len(ids), ASK_AT_ONCE):
+        asked = ids[start:start + ASK_AT_ONCE]
         try:
-            if now - last_change(folder) < keep:
-                continue
-            shutil.rmtree(folder)
-        except OSError as error:
-            log.warning("could not remove the old work folder %s: %s", folder.name, error)
-            continue
-        log.info("removed the work folder %s: unused for %.0f days", folder.name, keep / 86400)
-        gone.append(folder.name)
+            waiting = api.waiting_scans(asked)
+        except (Transient, Gone, Rejected, Unauthorized, ValueError) as error:
+            log.warning("could not ask which scans are still needed, so none is removed: %s", error)
+            return set()
+        done |= set(asked) - waiting
+    return done
+
+
+def sweep(root: Path, api, keep: float = KEEP, now: float | None = None) -> list[str]:
+    """Removes one instance's scans that are over and unused for `keep` seconds, and goes on with removals cut short;
+    the names of the scans that went. Only while this machine runs no job."""
+    now = time.time() if now is None else now
+    for folder in folders(root, REMOVING + WORK):
+        finish(folder)
+    named = {f.name.removeprefix(WORK): f for f in folders(root, WORK)}
+    old = {scan: f for scan, f in named.items() if is_id(scan) and now - last_change(f) >= keep}
+    gone = [old[scan].name for scan in sorted(unwanted(api, sorted(old))) if remove(old[scan])]
+    for name in gone:
+        log.info("removed %s: over, and unused for %.0f days", name, keep / 86400)
     return gone
 
 
 class Sweeper:
-    """`sweep` at the first call and then at most once an hour."""
+    """`sweep` for every instance at the first call and then at most once an hour."""
 
     def __init__(self, root: Path, keep: float):
         self.root, self.keep, self.next = root, keep, 0.0
 
-    def run(self):
-        if time.monotonic() >= self.next:
-            self.next = time.monotonic() + EVERY
-            sweep(self.root, self.keep)
+    def run(self, instances):
+        if time.monotonic() < self.next:
+            return
+        self.next = time.monotonic() + EVERY
+        for instance in instances:
+            try:
+                sweep(self.root / instance.name, instance.api, self.keep)
+            except OSError as error:  # cleaning up never ends the runner
+                log.warning("%s: could not look for old scans: %s", instance.name, error)

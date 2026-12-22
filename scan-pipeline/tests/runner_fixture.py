@@ -8,7 +8,7 @@ import threading
 import pytest
 
 from fake_runner_server import FakeServer, KEY, State
-from scanpipe.scanrunner import api as runner_api, job as runner_job, loop, transfer
+from scanpipe.scanrunner import api as runner_api, job as runner_job, leftovers, loop, transfer
 from scanpipe.scanrunner.busy import BusyLock
 
 SCAN = "E5FC2C2F-DAFC-4EE1-A862-600F533CC3F7"
@@ -48,6 +48,7 @@ def setup(tmp_path, monkeypatch):
     stub.write_text(STUB, encoding="utf-8")
     monkeypatch.setattr(runner_job, "POLL", 0.05)
     monkeypatch.setattr(transfer.random, "uniform", lambda a, b: 0.0)  # no back-off waits
+    monkeypatch.setattr(leftovers, "remove_volumes", lambda out: [])  # never this machine's Docker
     settings = runner_job.Settings(root=tmp_path / "jobs", colmap_image="img", heartbeat=0.1,
                                    pipeline=(sys.executable, str(stub)))
     return settings

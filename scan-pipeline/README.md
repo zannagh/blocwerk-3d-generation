@@ -191,10 +191,14 @@ scan-runner --instance https://blocwerk.app=~/.config/scan-runner/prod.key \
   off mid-run: the lease runs out, the runner claims the job again after the restart and `scan-job` goes on from its
   last finished stage.
 - The work folder is removed once the result is delivered, when the job is over for good (410 "over") and when it
-  failed in a way no other try would fix; a job back in the queue keeps it. What stays that way (another runner may
-  finish the job) is removed once nothing in it changed for `--keep-days` (3): at the start and then every hour, while
-  this machine runs no job. A job that comes back later downloads the scan again. A runner that is switched off
-  removes nothing until it runs again.
+  failed in a way no other try would fix; a job back in the queue keeps it. The scan's Docker volumes go with the folder.
+- What stays that way (another runner may finish the job) is removed once nothing in it changed for `--keep-days` (3)
+  **and** its instance says that no job of the scan is waiting or running (`POST /api/runners/scans/waiting`): looked
+  at at the start and then every hour, while this machine runs no job. An instance that cannot be asked (down, too
+  old for the question, refuses the key, no longer given with `--instance`) means that nothing of it is removed. So
+  before you take an instance away, look into `<work-root>/<instance>` yourself.
+- A removal cut short, or one that Docker did not answer, goes on at the next look: the folder is then called
+  `removing-scan-<scan id>`.
 
 ## Output format (stable)
 
