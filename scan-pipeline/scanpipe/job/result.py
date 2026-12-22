@@ -10,7 +10,7 @@ from pathlib import Path
 from ..placing import stage as placing
 from . import format as fmt
 
-SHRINKS = (".json", ".ply", ".bwm")  # images are compressed already: stored as they are
+SHRINKS = (".json", ".ply", ".bwm", ".dist")  # images are compressed already: stored as they are
 
 
 class ResultError(RuntimeError):
@@ -45,8 +45,9 @@ def selected(out: Path, job: fmt.Job) -> list[str]:
             if path.is_file() and not path.is_symlink() and not path.name.endswith(fmt.RESULT_SKIP):
                 names.add(path.relative_to(out).as_posix())
     for photo in job.photos:
-        if (out / "photos" / f"{photo.name}.jpg").is_file():
-            names.add(f"photos/{photo.name}.jpg")
+        for file in (f"photos/{photo.name}.jpg", f"photos/{photo.name}.dist"):
+            if (out / file).is_file():
+                names.add(file)
     return sorted(names)
 
 

@@ -22,7 +22,7 @@ PLACEMENTS = ("markers", "holds", "auto")
 MODES = ("create",)  # the one the job can name: the scan makes the wall's first model; no mode (or null) is an update, which places the wall's model in the scan
 
 # What the zip carries, as (folder, glob) relative to the pipeline's output: what the server's import reads.
-# photos/<name>.jpg is added per photo of job.json (the other photo files are review pictures).
+# photos/<name>.jpg and .dist are added per photo of job.json (the other photo files are review pictures).
 RESULT_FILES = (
     (".", "poses.json"),
     ("ortho", "facets-world.json"),

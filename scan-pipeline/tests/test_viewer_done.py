@@ -28,8 +28,9 @@ def scan(tmp_path):
 
 
 def written(out: Path) -> Path:
-    """A whole viewer/ folder."""
+    """A whole viewer/ folder, and the photo's distances."""
     root = out / "viewer"
+    (out / "photos" / "a.dist").write_bytes(b"x")
     for name in ("tiles/a/x1/0_0.webp", "mesh/texture.jpg", "mesh/0.bwm"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes(b"x")
@@ -39,7 +40,7 @@ def written(out: Path) -> Path:
     return root
 
 
-@pytest.mark.parametrize("name", ["viewer.json", "tiles/a/x1/0_0.webp", "mesh/texture.jpg", "mesh/0.bwm"])
+@pytest.mark.parametrize("name", ["viewer.json", "tiles/a/x1/0_0.webp", "mesh/texture.jpg", "mesh/0.bwm", "../photos/a.dist"])
 def test_the_stage_is_not_done_once_a_listed_file_is_gone_or_empty(tmp_path, name):
     ctx, _ = scan(tmp_path)
     fn = stages.STAGES["viewer"]
