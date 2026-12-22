@@ -45,6 +45,14 @@ def problem_reason(text: str) -> str | None:
     return doc.get("reason") if isinstance(doc, dict) else None
 
 
+def read(response) -> bytes:
+    """The whole answer. One cut off in the middle is a network error like any other, not the end of the runner."""
+    try:
+        return response.read()
+    except NETWORK as error:
+        raise Transient(f"network: the answer was cut off: {error}") from None
+
+
 def refusal(status: int, text: str, headers) -> Exception:
     """The exception for an answer that is not 2xx."""
     if status in (401, 403):
@@ -75,7 +83,7 @@ class Api:
         try:
             return self.open(request, timeout=timeout)
         except urllib.error.HTTPError as error:
-            text = error.read().decode("utf-8", "replace") if error.fp else ""
+            text = read(error).decode("utf-8", "replace") if error.fp else ""
             raise refusal(error.code, text, error.headers) from None
         except NETWORK as error:
             raise Transient(f"network: {error}") from None
@@ -85,7 +93,7 @@ class Api:
         body = json.dumps(doc).encode() if doc is not None else None
         headers = {"Content-Type": "application/json"} if body is not None else {}
         with self.request(method, path, body, headers, timeout) as response:
-            data = response.read()
+            data = read(response)
             if response.status == 204 or not data:
                 return None
             return json.loads(data)
