@@ -15,6 +15,9 @@ CLAIM_TIMEOUT = 45  # the server holds an empty claim about 25 s
 TIMEOUT = 60
 CHUNK = 1 << 20
 NETWORK = (urllib.error.URLError, socket.timeout, ConnectionError, TimeoutError, http.client.HTTPException)
+# While only the connection is used, every OSError is the network: no route, network down, TLS, reset, timeout. Not for
+# code that also touches files: a full disk is an OSError too.
+LOST = (OSError, http.client.HTTPException)
 
 
 def check_server(url: str, insecure_http: bool = False) -> str:
@@ -49,7 +52,7 @@ def read(response) -> bytes:
     """The whole answer. One cut off in the middle is a network error like any other, not the end of the runner."""
     try:
         return response.read()
-    except NETWORK as error:
+    except LOST as error:
         raise Transient(f"network: the answer was cut off: {error}") from None
 
 
@@ -85,7 +88,7 @@ class Api:
         except urllib.error.HTTPError as error:
             text = read(error).decode("utf-8", "replace") if error.fp else ""
             raise refusal(error.code, text, error.headers) from None
-        except NETWORK as error:
+        except LOST as error:
             raise Transient(f"network: {error}") from None
 
     def call(self, method: str, path: str, doc=None, timeout=TIMEOUT):

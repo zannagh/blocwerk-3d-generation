@@ -33,6 +33,8 @@ def receive(response, part: Path, append: bool, stop) -> None:
             except http.client.IncompleteRead as cut:
                 handle.write(cut.partial)  # what arrived before the connection dropped: the next try goes on after it
                 raise
+            except OSError as error:  # the connection, not the disk: only the answer is read here
+                raise Transient(f"{part.stem}: connection lost ({error})") from None
             if not block:
                 return
             if stop is not None and stop.is_set():

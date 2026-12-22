@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from ..job import format as fmt
 from . import download
-from .api import NETWORK
+from .api import NETWORK, read
 from .errors import Stopped, Transient
 
 log = logging.getLogger("scan-runner")
@@ -116,7 +116,7 @@ def upload(api, job_id: str, archive: Path, progress: Progress, stop):
             with open(archive, "rb") as body:
                 with api.request("PUT", f"/api/runners/jobs/{job_id}/result", body,
                                  {"Content-Type": "application/zip"}, timeout=600, length=size) as response:
-                    response.read()
+                    read(response)
         except NETWORK as error:
             raise Transient(f"upload: connection lost ({error})") from None
         progress.fraction = 1.0
