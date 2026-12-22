@@ -86,6 +86,16 @@ def test_an_instance_that_is_down_does_not_hold_up_another(setup, tmp_path, monk
 
 
 
+@pytest.mark.parametrize("path, status", [("/api/runners/hello", 200), ("/api/runners/claim", 200),
+                                          ("/api/runners/claim", 503)])
+def test_an_answer_cut_off_in_the_middle_does_not_end_the_runner(setup, tmp_path, monkeypatch, path, status):
+    cut = state()
+    cut.cut_calls[path] = status
+    with FakeServer(cut) as server:
+        code, held, _ = serve([server], tmp_path, setup, monkeypatch, threading.Event(), once=True)
+    assert code == 0 and not cut.cut_calls and cut.results
+
+
 def test_an_instance_that_refuses_its_key_is_dropped(setup, tmp_path, monkeypatch):
     refused, fine = state(), state()
     with FakeServer(refused) as a, FakeServer(fine) as b:

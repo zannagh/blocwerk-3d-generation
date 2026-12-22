@@ -33,6 +33,7 @@ class State:
         self.calls, self.results, self.fails, self.progress = [], [], [], []
         self.answers = {}  # path -> list of status codes to answer first (then the normal answer)
         self.cut = {}  # file name -> bytes to send before dropping the connection, once
+        self.cut_calls = {}  # path -> status of an answer to drop in the middle, once
         self.corrupt = {}  # file name -> other bytes to send instead, once
         self.ranges = []  # (file name, first byte asked for)
         self.waiting, self.asked = [], []  # scans with a job, and the questions about it
@@ -74,6 +75,14 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def answer_first(self) -> bool:
+        cut = self.state.cut_calls.pop(self.path, None)
+        if cut:
+            self.send_response(cut)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b'{"job')
+            self.close_connection = True
+            return True
         queued = self.state.answers.get(self.path)
         if queued:
             status = queued.pop(0)
