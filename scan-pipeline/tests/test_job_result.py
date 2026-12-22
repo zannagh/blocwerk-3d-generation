@@ -46,6 +46,15 @@ def test_only_the_jobs_photos_go(tmp_path):
     assert [n for n in names(case.build()) if n.startswith("photos/")] == ["photos/p02.jpg", "photos/photos.json"]
 
 
+def test_a_photos_distances_go_with_it(tmp_path):
+    case = Case(tmp_path, photos=[{"file": "photos/p02.jpg", "name": "p02", "col": 0, "row": 0}])
+    for name in ("p01", "p02"):
+        (case.out / "photos" / f"{name}.dist").write_bytes(b"BWD1")
+    doc = case.build()
+    assert server_check(case.dest) == doc
+    assert [n for n in names(doc) if n.endswith(".dist")] == ["photos/p02.dist"]
+
+
 def test_viewer_files_are_those_viewer_json_names(tmp_path):
     case = Case(tmp_path)
     (case.out / "viewer" / "tiles" / "p01" / "x1" / "link.webp").symlink_to(case.model)

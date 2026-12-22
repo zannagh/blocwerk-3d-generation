@@ -41,12 +41,13 @@ def tile_files(folder: Path, levels: dict) -> list[Path]:
 
 
 def complete(viewer: Path) -> bool:
-    """Whether viewer.json is there and so is every file it lists."""
+    """Whether viewer.json is there and so is every file it lists, and each photo's distances (viewer_distance)."""
     try:
         doc = json.loads((viewer / "viewer.json").read_text(encoding="utf-8"))
         files = [viewer / doc["mesh"]["texture"], *(viewer / c["file"] for c in doc["mesh"]["chunks"])]
         for photo in doc["photos"]:
             files += tile_files(viewer / "tiles" / photo["name"], photo["levels"])
+            files.append(viewer.parent / "photos" / f"{photo['name']}.dist")
         return all(filled(f) for f in files)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
