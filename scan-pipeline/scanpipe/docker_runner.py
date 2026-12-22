@@ -6,6 +6,7 @@ the distro's files (docker.exe called from that distro without Docker Desktop's 
 machine already; nothing is pulled.
 """
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -47,6 +48,31 @@ def check_image(image: str) -> str:
                       capture_output=True).returncode != 0:
         raise SystemExit(f"[colmap] the image {image} is not on this machine: docker pull {image}")
     return docker
+
+
+def run_mark(out: Path) -> str:
+    """Ends the volume names of one output folder: two runs of a scan keep their own volumes."""
+    return hashlib.sha256(os.path.realpath(out).encode()).hexdigest()[:6]
+
+
+def remove_volumes(out: Path) -> list[str]:
+    """Removes the volumes of every stage that ran for the output folder `out` (which may be gone already), and
+    containers still using them; their names. RuntimeError when Docker does not answer or refuses."""
+    def ask(*args: str) -> list[str]:
+        return subprocess.run([docker, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              check=True).stdout.split()
+    try:
+        docker = find_docker()
+        names = [name for name in ask("volume", "ls", "-q", "--filter", "name=scanpipe-")
+                 if name.startswith("scanpipe-") and name.endswith(f"-{run_mark(out)}")]
+        for name in names:
+            containers = ask("ps", "-aq", "--filter", f"label={LABEL}={name}")
+            if containers:
+                ask("rm", "-f", *containers)
+            ask("volume", "rm", "-f", name)
+    except (SystemExit, OSError, subprocess.CalledProcessError) as error:
+        raise RuntimeError(f"the scan's Docker volumes: {error}") from error
+    return names
 
 
 class DockerRunner:

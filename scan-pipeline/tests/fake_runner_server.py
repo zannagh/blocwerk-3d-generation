@@ -35,6 +35,7 @@ class State:
         self.cut = {}  # file name -> bytes to send before dropping the connection, once
         self.corrupt = {}  # file name -> other bytes to send instead, once
         self.ranges = []  # (file name, first byte asked for)
+        self.waiting, self.asked = [], []  # scans with a job, and the questions about it
         self.listing_override = None  # a scan listing to answer instead of the right one
 
     def claim(self) -> dict:
@@ -102,6 +103,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(204)
             self.state.claims -= 1
             return self.reply(200, json.dumps(self.state.claim()).encode())
+        if self.path == "/api/runners/scans/waiting":
+            self.state.asked.append(json.loads(data)["scanIds"])
+            return self.reply(200, json.dumps({"waiting": self.state.waiting}).encode())
         if self.path == f"{base}/progress":
             self.state.progress.append(json.loads(data))
             return self.reply(200, b'{"cancel": false, "leaseSeconds": 300}')

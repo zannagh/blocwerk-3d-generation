@@ -1,8 +1,6 @@
 """The pipeline stages as functions of a shared context (see cli.py for the order)."""
 
-import hashlib
 import json
-import os
 import socket
 import subprocess
 import sys
@@ -12,7 +10,7 @@ from pathlib import Path
 from . import align, cloud, dense, keyframes, ortho, panels, photo_lens, photos, photos_io, report, sfm, surface, viewer, viewer_store
 from .findfacets import run as findfacets
 from .placing import stage as placing
-from .docker_runner import DockerRunner
+from .docker_runner import DockerRunner, run_mark
 from .package import ScanPackage
 from .runner import LocalRunner, RemoteRunner
 
@@ -53,8 +51,7 @@ class Context:
         """COLMAP on this machine, in the image when one is given: what `surface` meshes with, also with --gpu-host."""
         workdir = self.dir(name)
         if self.colmap_image:
-            out = hashlib.sha256(os.path.realpath(self.out).encode()).hexdigest()[:6]  # two runs of a scan keep their own volumes
-            return DockerRunner(workdir, f"{self.package.scan_id[:8]}-{name}-{out}", self.colmap_image)
+            return DockerRunner(workdir, f"{self.package.scan_id[:8]}-{name}-{run_mark(self.out)}", self.colmap_image)
         return LocalRunner(workdir)
 
     def host_of(self, name: str) -> str:
