@@ -64,7 +64,7 @@ def test_instances_take_turns(setup, tmp_path, monkeypatch):
     first.claims = second.claims = 2
     stop = threading.Event()
     with FakeServer(first) as a, FakeServer(second) as b:
-        monkeypatch.setattr(runner_job.shutil, "rmtree", lambda *x, **k: None)
+        monkeypatch.setattr(runner_job, "remove", lambda work: True)
         def after(self, original=runner_job.ScanJob.run):
             outcome = original(self)
             if len(first.results) + len(second.results) == 4:

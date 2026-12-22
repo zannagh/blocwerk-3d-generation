@@ -102,5 +102,13 @@ class Api:
     def fail(self, job_id: str, doc: dict, timeout: float = TIMEOUT):
         return self.call("POST", f"/api/runners/jobs/{job_id}/fail", doc, timeout)
 
+    def waiting_scans(self, ids: list[str]) -> set[str]:
+        """Those of the scans that a job is waiting or running for. ValueError when the answer is not that."""
+        answer = self.call("POST", "/api/runners/scans/waiting", {"scanIds": ids})
+        waiting = answer.get("waiting") if isinstance(answer, dict) else None
+        if not isinstance(waiting, list) or not all(isinstance(scan, str) for scan in waiting):
+            raise ValueError("the server's answer names no scans")
+        return {scan.lower() for scan in waiting}
+
     def scan_files(self, job_id: str) -> dict:
         return self.call("GET", f"/api/runners/jobs/{job_id}/scan")

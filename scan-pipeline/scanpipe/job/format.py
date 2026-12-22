@@ -64,7 +64,6 @@ class Job:
     job_id: str
     scan_id: str
     wall_id: str
-    requested_by: str
     model_id: str | None  # None in a create job: it has no model
     model_sha256: str | None
     model_file: str | None
@@ -163,9 +162,9 @@ def read_job(path: Path) -> Job:
     if len({(p.col, p.row) for p in photos}) != len(photos):
         raise JobError("job.json puts two photos on one panel")
     options = doc.get("options") if isinstance(doc.get("options"), dict) else {}
-    job_id, scan_id, wall_id, requested_by = (text(doc, k) for k in ("jobId", "scanId", "wallId", "requestedBy"))
+    job_id, scan_id, wall_id = (text(doc, k) for k in ("jobId", "scanId", "wallId"))
     model_id, model_sha256, model_file = model_of(doc, mode)
-    return Job(job_id=job_id, scan_id=scan_id, wall_id=wall_id, requested_by=requested_by, model_id=model_id,
+    return Job(job_id=job_id, scan_id=scan_id, wall_id=wall_id, model_id=model_id,
                model_sha256=model_sha256, model_file=model_file, requested_at=doc.get("requestedAt"), photos=photos,
                place_by_markers=bool(options.get("placeByMarkers", True)), placement=placement_of(options),
                wall_markers=bool(options.get("wallMarkers", True)), holds=holds_of(doc), mode=mode)

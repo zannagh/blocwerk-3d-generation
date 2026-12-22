@@ -16,7 +16,7 @@ ALLOWED = ("ortho/", "photos/", "place/", "web/", "mesh/", "viewer/", "cloud/")
 
 
 def job_doc(**changes) -> dict:
-    doc = {"schema": "blocwerk-scan-job/1", "jobId": JOB, "scanId": SCAN, "wallId": "a3d2", "requestedBy": "e7b1",
+    doc = {"schema": "blocwerk-scan-job/1", "jobId": JOB, "scanId": SCAN, "wallId": "a3d2",
            "requestedAt": "2026-12-05T14:03:00+00:00",
            "model": {"id": "9c4a", "file": "model.json", "sha256": hashlib.sha256(MODEL).hexdigest()},
            "photos": [{"file": "photos/p01.heic", "name": "p01", "col": 0, "row": 0},
