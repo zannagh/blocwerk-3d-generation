@@ -14,6 +14,7 @@ from scanpipe.scanrunner import api as runner_api, download, transfer
 LOSSES = [OSError(errno.EHOSTUNREACH, "No route to host"), OSError(errno.ENETDOWN, "Network is down"),
           ssl.SSLError("record layer failure"), ssl.SSLEOFError("EOF occurred")]
 PAGE = b"<!doctype html><title>Back soon</title>"
+NOT_THE_SERVERS = {"page": PAGE, "nothing": b"", "foreign": b'{"message": "maintenance"}'}
 JOB_PATH = f"/api/runners/jobs/{JOB}"
 
 
@@ -88,16 +89,18 @@ def test_an_answer_that_is_not_the_servers_does_not_end_the_runner(setup, tmp_pa
 
 
 @pytest.mark.parametrize("call", ["scan", "result"])
-def test_a_job_goes_on_after_a_page_in_place_of_an_answer(setup, call):
+@pytest.mark.parametrize("body", NOT_THE_SERVERS.values(), ids=NOT_THE_SERVERS)
+def test_a_job_goes_on_after_an_answer_that_is_not_the_servers(setup, call, body):
     fake = state()
-    fake.pages[f"{JOB_PATH}/{call}"] = [PAGE] * 2
+    fake.pages[f"{JOB_PATH}/{call}"] = [body] * 2
     assert run_job(fake, setup) == "delivered"
     assert fake.results == [b"the result zip"] and fake.fails == []
 
 
-def test_a_result_that_only_a_page_took_is_not_delivered(setup):
+@pytest.mark.parametrize("body", NOT_THE_SERVERS.values(), ids=NOT_THE_SERVERS)
+def test_a_result_the_server_did_not_take_is_not_delivered(setup, body):
     fake = state()
-    fake.pages[f"{JOB_PATH}/result"] = [PAGE] * transfer.TRIES
+    fake.pages[f"{JOB_PATH}/result"] = [body] * transfer.TRIES
     assert run_job(fake, setup) == "failed"
     assert fake.results == [] and fake.fails == [{"reason": "upload: gave up after 8 tries", "unreachable": True}]
     assert (setup.root / f"scan-{SCAN.lower()}" / "result.zip").exists()  # hours of work: the next try goes on from there

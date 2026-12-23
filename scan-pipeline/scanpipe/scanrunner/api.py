@@ -134,4 +134,7 @@ class Api:
         return {scan.lower() for scan in waiting}
 
     def scan_files(self, job_id: str) -> dict:
-        return self.call("GET", f"/api/runners/jobs/{job_id}/scan")
+        listing = self.call("GET", f"/api/runners/jobs/{job_id}/scan")
+        if listing is None or "files" not in listing:
+            raise Transient("network: the answer is no scan listing")
+        return listing
