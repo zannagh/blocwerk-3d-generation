@@ -34,6 +34,7 @@ class State:
         self.answers = {}  # path -> list of status codes to answer first (then the normal answer)
         self.cut = {}  # file name -> bytes to send before dropping the connection, once
         self.cut_calls = {}  # path -> status of an answer to drop in the middle, once
+        self.pages = {}  # path -> bodies to answer with 200 first, as something between the runner and Blocwerk does
         self.corrupt = {}  # file name -> other bytes to send instead, once
         self.ranges = []  # (file name, first byte asked for)
         self.waiting, self.asked = [], []  # scans with a job, and the questions about it
@@ -82,6 +83,10 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b'{"job')
             self.close_connection = True
+            return True
+        if self.state.pages.get(self.path):
+            self.body()
+            self.reply(200, self.state.pages[self.path].pop(0), kind="text/html")
             return True
         queued = self.state.answers.get(self.path)
         if queued:

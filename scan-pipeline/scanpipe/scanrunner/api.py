@@ -56,6 +56,21 @@ def read(response) -> bytes:
         raise Transient(f"network: the answer was cut off: {error}") from None
 
 
+def answer(response) -> dict | None:
+    """The JSON object of a 2xx answer, None for an empty one (204). Every answer of Blocwerk is one of the two: anything
+    else (a proxy's maintenance page, a sign-in page) means the server was not reached, like a lost network."""
+    data = read(response)
+    if not data:
+        return None
+    try:
+        doc = json.loads(data)
+    except ValueError:
+        doc = None
+    if not isinstance(doc, dict):
+        raise Transient("network: something else answered in the server's place")
+    return doc
+
+
 def refusal(status: int, text: str, headers) -> Exception:
     """The exception for an answer that is not 2xx."""
     if status in (401, 403):
@@ -96,10 +111,7 @@ class Api:
         body = json.dumps(doc).encode() if doc is not None else None
         headers = {"Content-Type": "application/json"} if body is not None else {}
         with self.request(method, path, body, headers, timeout) as response:
-            data = read(response)
-            if response.status == 204 or not data:
-                return None
-            return json.loads(data)
+            return answer(response)
 
     def hello(self, doc: dict) -> dict:
         return self.call("POST", "/api/runners/hello", doc)
