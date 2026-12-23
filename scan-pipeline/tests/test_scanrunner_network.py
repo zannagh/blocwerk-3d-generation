@@ -1,4 +1,5 @@
-"""A network that goes away (no route, TLS, network down) while the scan runner talks to its server."""
+"""A network that goes away (no route, TLS, network down) while the scan runner talks to its server, or something on
+the way (a proxy, a sign-in page) that answers in its place."""
 
 import errno
 import ssl
@@ -6,12 +7,14 @@ import threading
 
 import pytest
 
-from fake_runner_server import FakeServer
-from runner_fixture import serve, setup, state
-from scanpipe.scanrunner import api as runner_api, download
+from fake_runner_server import JOB, FakeServer
+from runner_fixture import SCAN, run_job, serve, setup, state
+from scanpipe.scanrunner import api as runner_api, download, transfer
 
 LOSSES = [OSError(errno.EHOSTUNREACH, "No route to host"), OSError(errno.ENETDOWN, "Network is down"),
           ssl.SSLError("record layer failure"), ssl.SSLEOFError("EOF occurred")]
+PAGE = b"<!doctype html><title>Back soon</title>"
+JOB_PATH = f"/api/runners/jobs/{JOB}"
 
 
 class Broken:
@@ -72,3 +75,37 @@ def test_a_download_calls_a_lost_network_transient_and_a_full_disk_not(tmp_path,
     monkeypatch.setattr(download, "open", lambda *_: Full(), raising=False)
     with pytest.raises(OSError, match="No space left"):
         download.receive(Fine(None), part, append=False, stop=None)
+
+
+@pytest.mark.parametrize("path", ["/api/runners/hello", "/api/runners/claim"])
+@pytest.mark.parametrize("body", [PAGE, b"\xff\xfe", b"[]", b'"ok"'], ids=["page", "bytes", "list", "text"])
+def test_an_answer_that_is_not_the_servers_does_not_end_the_runner(setup, tmp_path, monkeypatch, path, body):
+    fake = state()
+    fake.pages[path] = [body]
+    with FakeServer(fake) as server:
+        code, _, _ = serve([server], tmp_path, setup, monkeypatch, threading.Event(), once=True)
+    assert code == 0 and not fake.pages[path] and fake.results
+
+
+@pytest.mark.parametrize("call", ["scan", "result"])
+def test_a_job_goes_on_after_a_page_in_place_of_an_answer(setup, call):
+    fake = state()
+    fake.pages[f"{JOB_PATH}/{call}"] = [PAGE] * 2
+    assert run_job(fake, setup) == "delivered"
+    assert fake.results == [b"the result zip"] and fake.fails == []
+
+
+def test_a_result_that_only_a_page_took_is_not_delivered(setup):
+    fake = state()
+    fake.pages[f"{JOB_PATH}/result"] = [PAGE] * transfer.TRIES
+    assert run_job(fake, setup) == "failed"
+    assert fake.results == [] and fake.fails == [{"reason": "upload: gave up after 8 tries", "unreachable": True}]
+    assert (setup.root / f"scan-{SCAN.lower()}" / "result.zip").exists()  # hours of work: the next try goes on from there
+
+
+def test_the_end_of_a_job_is_reported_again_after_a_page(setup, monkeypatch):
+    monkeypatch.setenv("STUB_MODE", "retry")
+    fake = state()
+    fake.pages[f"{JOB_PATH}/fail"] = [PAGE]
+    assert run_job(fake, setup) == "failed"
+    assert fake.fails == [{"reason": "ortho: out of memory", "retryable": True}]

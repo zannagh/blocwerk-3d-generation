@@ -187,6 +187,8 @@ scan-runner --instance https://blocwerk.example=~/.config/scan-runner/prod.key \
   the pipeline's stage from `status.json` ("ortho", stage 7 of 12).
 - The result zip goes up with `PUT .../result`; busy servers are retried with back-off, a refused zip (413, 415, 422)
   fails the job without retry. A transfer that gives up after its tries fails the job as `unreachable`.
+- An answer that is not the server's own JSON, for example a proxy's maintenance page with status 200, counts as a lost
+  network: it is tried again, and the result is delivered only once the server itself says so.
 - A failed pipeline fails the job with the reason and `retryable` from `status.json`; anything else that breaks a job
   fails just that job (not retried when the server's data cannot be used) and the runner goes on. A job the server
   takes away (404, 410) stops the pipeline and reports nothing. SIGTERM or Ctrl-C stops the pipeline (and its COLMAP

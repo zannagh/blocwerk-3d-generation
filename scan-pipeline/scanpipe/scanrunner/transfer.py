@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from ..job import format as fmt
 from . import download
-from .api import NETWORK, read
+from .api import NETWORK, answer
 from .errors import Stopped, Transient
 
 log = logging.getLogger("scan-runner")
@@ -107,7 +107,7 @@ def scan_files(api, job_id: str, scan: Path, progress: Progress, stop):
 
 
 def upload(api, job_id: str, archive: Path, progress: Progress, stop):
-    """PUTs the result zip; answers 2xx or raises (Rejected, Gone, Transient after the tries)."""
+    """PUTs the result zip; returns once the server took it, else raises (Rejected, Gone, Transient after the tries)."""
     size = archive.stat().st_size
     progress.stage, progress.fraction, progress.detail = "upload", 0.0, f"{size >> 20} MB"
 
@@ -116,7 +116,7 @@ def upload(api, job_id: str, archive: Path, progress: Progress, stop):
             with open(archive, "rb") as body:
                 with api.request("PUT", f"/api/runners/jobs/{job_id}/result", body,
                                  {"Content-Type": "application/zip"}, timeout=600, length=size) as response:
-                    read(response)
+                    answer(response)  # only the server's own answer says that it has the result
         except NETWORK as error:
             raise Transient(f"upload: connection lost ({error})") from None
         progress.fraction = 1.0
