@@ -116,7 +116,8 @@ def upload(api, job_id: str, archive: Path, progress: Progress, stop):
             with open(archive, "rb") as body:
                 with api.request("PUT", f"/api/runners/jobs/{job_id}/result", body,
                                  {"Content-Type": "application/zip"}, timeout=600, length=size) as response:
-                    answer(response)  # only the server's own answer says that it has the result
+                    if (answer(response) or {}).get("ok") is not True:  # the result is deleted here once it is there
+                        raise Transient("the server did not say that it has the result")
         except NETWORK as error:
             raise Transient(f"upload: connection lost ({error})") from None
         progress.fraction = 1.0
