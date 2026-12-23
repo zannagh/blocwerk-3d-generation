@@ -32,6 +32,9 @@ venv/bin/scan-process <package-dir> --out <dir> [--gpu-host] [--wall-model model
 | `--from <stage>` / `--only <stage>` | Rerun from a stage / just one stage. Every finished stage leaves `<out>/.done/<stage>.json`; a plain rerun skips those. |
 | `--keep-remote` | Keep the job's files on the GPU host or in its Docker volume. |
 
+On Linux, Open3D needs the system libraries `libgl1`, `libegl1` and `libgomp1` (their Debian and Ubuntu names):
+`sudo apt-get install ffmpeg libgl1 libegl1 libgomp1`. Without them the import of Open3D fails.
+
 `ffmpeg` must be on PATH. Locally COLMAP 4.2 must be on PATH (`brew install colmap`). On the GPU host the
 official portable COLMAP 4.2.1 CUDA build is expected in `C:\scan-work\tools\colmap` (`SCAN_GPU_ROOT` names another root; nothing
 is installed); jobs live in `C:\scan-work\<scan>-<stage>` and are removed after the stage.
@@ -200,6 +203,11 @@ scan-runner --instance https://blocwerk.example=~/.config/scan-runner/prod.key \
   before you take an instance away, look into `<work-root>/<instance>` yourself.
 - A removal cut short, or one that Docker did not answer, goes on at the next look: the folder is then called
   `removing-scan-<scan id>`.
+
+To keep it running, start it from a service manager, for example a systemd service with `Restart=on-failure`: the
+runner itself never goes to the background and does not come back after a crash or a reboot. A server that is down or a
+lost network does not end it. Exit code 0 means it was told to stop (or is done with `--once`), 3 that every instance refused its key, 2 that its
+options or key files are wrong; a restart does not help with 2 and 3 (`RestartPreventExitStatus=2 3`).
 
 ## Output format (stable)
 

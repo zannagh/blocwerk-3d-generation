@@ -22,7 +22,8 @@ VIRTUAL_ENV=venv uv pip install -e ".[test]"
 venv/bin/python -m pytest -q
 ```
 
-The tests need no GPU, COLMAP, Docker or scan data. The video test needs `ffmpeg`.
+The tests need no GPU, COLMAP, Docker or scan data. The video test needs `ffmpeg`. On Linux, Open3D needs a few system
+libraries, on Debian and Ubuntu: `sudo apt-get install ffmpeg libgl1 libegl1 libgomp1`.
 
 ## License
 
